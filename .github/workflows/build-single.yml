@@ -1,0 +1,70 @@
+name: Build Firmware - Single Board
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: "PlatformIO 环境名（platformio.ini 里的 [env:xxx]），例如 microbit、esp32"
+        required: true
+        default: "microbit"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ inputs.board }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate board name
+        env:
+          BOARD: ${{ inputs.board }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          board = os.environ["BOARD"].strip()
+          text = Path("platformio.ini").read_text(encoding="utf-8", errors="replace")
+          envs = [e.strip() for e in re.findall(r"(?m)^\[env:([^\]]+)\]", text) if e.strip()]
+          if board not in envs:
+              print(f"错误：未知的板子/环境名 '{board}'。", file=sys.stderr)
+              print("可用环境：" + ", ".join(envs), file=sys.stderr)
+              sys.exit(1)
+          print(f"Building PlatformIO environment: {board}")
+          PY
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install platformio
+
+      - name: Build firmware
+        env:
+          BOARD: ${{ inputs.board }}
+        run: pio run -e "$BOARD"
+
+      - name: Upload firmware
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ inputs.board }}
+          path: |
+            .pio/build/${{ inputs.board }}/firmware.bin
+            .pio/build/${{ inputs.board }}/firmware.hex
+            .pio/build/${{ inputs.board }}/firmware.uf2
+          if-no-files-found: warn
+          retention-days: 14
