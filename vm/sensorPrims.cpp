@@ -1483,19 +1483,51 @@ static AccelerometerType_t accelType = accel_unknown;
 static uint8 accelData[6];
 #define MSA300_I2C_ADDR 38
 #define QMI8658_ADDR 107
+#define QMI8658_CTRL1 2
 #define QMI8658_CTRL2 3
 #define QMI8658_CTRL3 4
+#define QMI8658_CTRL5 6
 #define QMI8658_CTRL7 8
 #define QMI8658_TEMP 51
 #define QMI8658_ACCEL_XOUT 53
 
+static bool mpyReadI2CRegs(uint8_t addr, uint8_t reg, uint8_t *buf, int count) {
+	if (!wireStarted) startWire();
+	if (!wireStarted) return false;
+	Wire.beginTransmission(addr);
+	Wire.write(reg);
+	if (Wire.endTransmission(false) != 0) {
+		// Some ESP32/device combinations do not accept a repeated start; retry with STOP.
+		Wire.beginTransmission(addr);
+		Wire.write(reg);
+		if (Wire.endTransmission() != 0) return false;
+	}
+	if ((int) Wire.requestFrom(addr, count) != count) return false;
+	for (int i = 0; i < count; i++) {
+		if (!Wire.available()) return false;
+		buf[i] = Wire.read();
+	}
+	return true;
+}
+
+static int mpyReadI2CReg(uint8_t addr, uint8_t reg) {
+	uint8_t value = 0;
+	return mpyReadI2CRegs(addr, reg, &value, 1) ? value : -1;
+}
+
 static void startAccelerometer() {
 	if (!wireStarted) startWire();
 	if (!wireStarted) return;
-	if (readI2CReg(QMI8658_ADDR, 0) == 5) {
+	int whoAmI = mpyReadI2CReg(QMI8658_ADDR, 0);
+	if (whoAmI != 5) whoAmI = readI2CReg(QMI8658_ADDR, 0); // fall back to STOP/START reads
+	if (whoAmI == 5) {
 		accelType = accel_QMI8658;
+		writeI2CReg(QMI8658_ADDR, 0x60, 0x01); // soft reset
+		delay(20);
+		writeI2CReg(QMI8658_ADDR, QMI8658_CTRL1, 0x60); // address auto-increment + big-endian data
 		writeI2CReg(QMI8658_ADDR, QMI8658_CTRL2, (0 << 4) | 3);	// accel range +/- 2G, ODR = 1000
 		writeI2CReg(QMI8658_ADDR, QMI8658_CTRL3, (5 << 4) | 3);	// gyro range = 512 deg/sec, ODR = 1000
+		writeI2CReg(QMI8658_ADDR, QMI8658_CTRL5, 0x55); // enable accel and gyro low-pass filters
 		writeI2CReg(QMI8658_ADDR, QMI8658_CTRL7, 3);	// enable accel + gyro
 		taskSleep(150); // wait for accelerometer to start up
 		accelStarted = true;
@@ -1513,18 +1545,8 @@ static void accelreadData() {
 		startAccelerometer();
 	}
 	if (accelType == accel_QMI8658) {
-		// Request accelerometer data
-		Wire.beginTransmission(QMI8658_ADDR);
-		Wire.write(0x35);
-		Wire.endTransmission();
-
-		// Read data
-		int count = sizeof(accelData);
-		Wire.requestFrom(QMI8658_ADDR, count);
-
-		for (int i = 0; i < count; i++) {
-			if (!Wire.available()) break; // no more data
-			accelData[i] = Wire.read();
+		if (!mpyReadI2CRegs(QMI8658_ADDR, 0x35, accelData, sizeof(accelData))) {
+			for (int i = 0; i < (int) sizeof(accelData); i++) accelData[i] = 0;
 		}
 	}
 	if (accelType == accel_MSA300) {
@@ -1562,12 +1584,10 @@ static int readTemperature() {
 
 	if (accelType == accel_QMI8658) {
 		// Read temperature: TEMP_L (0x33) is the low byte, TEMP_H (0x34) the high byte.
-		Wire.beginTransmission(QMI8658_ADDR);
-		Wire.write(QMI8658_TEMP);
-		Wire.endTransmission();
-		Wire.requestFrom(QMI8658_ADDR, 2);
-		int lo = Wire.available() ? Wire.read() : 0;
-		int hi = Wire.available() ? Wire.read() : 0;
+		uint8_t tempBuf[2];
+		if (!mpyReadI2CRegs(QMI8658_ADDR, QMI8658_TEMP, tempBuf, 2)) return 0;
+		int lo = tempBuf[0];
+		int hi = tempBuf[1];
 		int16_t raw = (int16_t) ((hi << 8) | lo);
 		// T = TEMP_H + (TEMP_L / 256), rounded to the nearest degree.
 		return (raw >= 0) ? ((raw + 128) / 256) : ((raw - 128) / 256);
@@ -1610,15 +1630,7 @@ static bool mpyWriteMagRegs(uint8_t reg, const uint8_t *data, int count) {
 }
 
 static bool mpyReadMagRegs(uint8_t reg, uint8_t *buf, int count) {
-	if (!wireStarted) startWire();
-	if (!wireStarted) return false;
-	Wire.beginTransmission(MPY_MAG_ADDR);
-	Wire.write(reg);
-	if (Wire.endTransmission() != 0) return false;
-	Wire.requestFrom(MPY_MAG_ADDR, count);
-	int n = 0;
-	while (n < count && Wire.available()) buf[n++] = Wire.read();
-	return n == count;
+	return mpyReadI2CRegs(MPY_MAG_ADDR, reg, buf, count);
 }
 
 static bool mpyWaitMagDone(uint8_t statusReg, uint8_t mask, int maxMsec) {
@@ -1631,9 +1643,17 @@ static bool mpyWaitMagDone(uint8_t statusReg, uint8_t mask, int maxMsec) {
 	return false;
 }
 
+static int mpyReadMagId(uint8_t reg) {
+	int id = mpyReadI2CReg(MPY_MAG_ADDR, reg);
+	if (id < 0) id = readI2CReg(MPY_MAG_ADDR, reg); // fall back to STOP/START reads
+	return id;
+}
+
 static void mpyInitMag() {
 	if (mpyMagChip) return;
-	if (readI2CReg(MPY_MAG_ADDR, 0x39) == 0x10) { // MMC5603NJ product ID
+	int id5603 = mpyReadMagId(0x39);
+	if (id5603 != 0x10) id5603 = readI2CReg(MPY_MAG_ADDR, 0x39);
+	if (id5603 == 0x10) { // MMC5603NJ product ID
 		mpyMagChip = 2;
 		writeI2CReg(MPY_MAG_ADDR, 0x1C, 0x80); // soft reset
 		delay(100);
@@ -1642,10 +1662,14 @@ static void mpyInitMag() {
 		writeI2CReg(MPY_MAG_ADDR, 0x1C, 0x00);
 		writeI2CReg(MPY_MAG_ADDR, 0x1D, 0x90);
 		delay(100);
-	} else if (readI2CReg(MPY_MAG_ADDR, 0x2F) == 0x30) { // MMC5983MA product ID
-		mpyMagChip = 1;
-		const uint8_t config[3] = {0x20, 0xBD, 0x00};
-		mpyWriteMagRegs(0x09, config, 3);
+	} else {
+		int id5983 = mpyReadMagId(0x2F);
+		if (id5983 != 0x30) id5983 = readI2CReg(MPY_MAG_ADDR, 0x2F);
+		if (id5983 == 0x30) { // MMC5983MA product ID
+			mpyMagChip = 1;
+			const uint8_t config[3] = {0x20, 0xBD, 0x00};
+			mpyWriteMagRegs(0x09, config, 3);
+		}
 	}
 }
 

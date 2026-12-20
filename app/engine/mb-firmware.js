@@ -41,6 +41,10 @@ const MB_Firmware = {
 		'RP2040': 'RP2040 (Pico or Pico W)',
 		'Pico W': 'RP2040 (Pico or Pico W)',
 	},
+	// Friendlier menu labels for boards whose manifest name is cryptic.
+	boardMenuLabels: {
+		'handpy': '掌控板 (mPython)',
+	},
 };
 
 // Board model
@@ -123,6 +127,10 @@ MB_Firmware.installVM = async function (eraseFlashFlag) {
 		await this.installHexOrUF2File(install.board, false);
 	} else if ('dfu' == install.method) {
 		this.installDFUFirmware(boardType);
+	} else if (('esp' == install.method) && ('ESP32' == boardType)) {
+		// A generic ESP32 board type is also reported by older mPython firmware.
+		// Let the user choose from the board menu so a 掌控板 can be switched to handpy.
+		this.presentBoardTypeMenu(eraseFlashFlag);
 	} else if (('esp' == install.method) &&
 			(await MB_editor.confirm(localized('Use board type ') + boardType + '?'))) {
 		await this.flashVM(boardType, eraseFlashFlag);
@@ -131,12 +139,16 @@ MB_Firmware.installVM = async function (eraseFlashFlag) {
 	}
 }
 
+MB_Firmware.boardLabel = function (boardName) {
+	return this.boardMenuLabels[boardName] || localized(boardName);
+}
+
 MB_Firmware.presentBoardTypeMenu = function (eraseFlashFlag) {
 	// Erasing Flash is for ESP boards, so the erase menu offers only those.
 	const items = [];
 	for (const item of this.boardMenu) {
 		if (!eraseFlashFlag || this.espBoards.includes(item)) {
-			items.push(('-' == item) ? '-' : [item, () => this.installBoardFromMenu(item, eraseFlashFlag)]);
+			items.push(('-' == item) ? '-' : [this.boardLabel(item), () => this.installBoardFromMenu(item, eraseFlashFlag)]);
 		}
 	}
 	chromeMenuFor(world, items);
