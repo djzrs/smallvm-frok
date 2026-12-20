@@ -155,6 +155,21 @@ def ensure_lib_ignore(env: str, libs) -> None:
     log(f"Added lib_ignore {', '.join(missing)} for {env}")
 
 
+def guard_rp2040_wifi_hid() -> None:
+    """Disable Keyboard/Mouse HID on RP2040 WiFi boards (no TinyUSB HID)."""
+    path = ROOT / "vm" / "hidPrims.cpp"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    old = "(defined(ARDUINO_ARCH_RP2040) && !defined(ARDUINO_ARCH_MBED))"
+    new = "(defined(ARDUINO_ARCH_RP2040) && !(defined(ARDUINO_ARCH_MBED) || defined(PICO_WIFI)))"
+    if old in text:
+        path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="")
+        log("Guarded RP2040 Keyboard/Mouse HID code with !defined(PICO_WIFI)")
+    elif new in text:
+        log("RP2040 PICO_WIFI HID guard already present")
+
+
 def patch_project(env: str) -> None:
     """Adjust platformio.ini before PlatformIO resolves dependencies."""
     pin_unpinned_platforms()
@@ -193,6 +208,7 @@ def patch_project(env: str) -> None:
         # The Pico W/BLE builds cannot use the framework Keyboard library
         # (it needs TinyUSB HID); dev already ignores it for these envs.
         ensure_lib_ignore(env, ["Keyboard"])
+        guard_rp2040_wifi_hid()
     elif env in ("teensy40", "teensy41"):
         # Add the pointer cast that newer Teensy GCC requires (already present
         # on dev; stable still passes a uint32_t address directly).
