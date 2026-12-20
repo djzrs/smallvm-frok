@@ -109,7 +109,16 @@ jobs:
           python3 - "$zipfile" <<'PY'
           import sys, zipfile
           archive = sys.argv[1]
-          names = zipfile.ZipFile(archive).namelist()
+          with zipfile.ZipFile(archive) as zf:
+              names = []
+              for info in zf.infolist():
+                  name = info.filename
+                  if not (info.flag_bits & 0x800):
+                      try:
+                          name = name.encode('cp437').decode('utf-8')
+                      except UnicodeError:
+                          pass
+                  names.append(name)
           required = [
               '掌控板 OLED.ubl',
               '掌控板mPython.ubl',
