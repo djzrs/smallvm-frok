@@ -239,6 +239,8 @@ static void serialOpen(int baudRate) {
 		SERIAL_PORT.begin(baudRate, SERIAL_8N1, 33, 32);
 	#elif defined(ARDUINO_M5Stack_ATOMS3)
 		SERIAL_PORT.begin(baudRate, SERIAL_8N1, 1, 2);
+	#elif defined(ARDUINO_Labplus_mPython)
+		SERIAL_PORT.begin(baudRate, SERIAL_8N1, 18, 19);
 	#elif defined(FOXBIT) || defined(STEAMaker) || defined(ARDUINO_Mbits) || defined(SPRINGBOT)
 		// ESP32 boards with micro:bit edge connectors
 		SERIAL_PORT.begin(baudRate, SERIAL_8N1, mapDigitalPinNum(0), mapDigitalPinNum(1));
