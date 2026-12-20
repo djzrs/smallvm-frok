@@ -89,10 +89,16 @@ def patch_adafruit_uart(pkgs: Path) -> None:
         return
     text = uart.read_text(encoding="utf-8", errors="replace")
     old = "#ifdef NRF52832_XXAA"
-    new = "#if defined(NRF52832_XXAA) && !defined(MICROBLOCKS_FIX_TINY_BLE_CONFLICT)"
+    # dev spells the define MICROBLOCKS_FIX_TINY_BLE_CONFLICT, stable
+    # spells it MICROBLOCK_FIX_TINY_BLE_CONFLICT -- accept either one.
+    new = (
+        "#if defined(NRF52832_XXAA) && "
+        "!defined(MICROBLOCKS_FIX_TINY_BLE_CONFLICT) && "
+        "!defined(MICROBLOCK_FIX_TINY_BLE_CONFLICT)"
+    )
     if old in text:
         uart.write_text(text.replace(old, new, 1), encoding="utf-8")
-        log(f"Patched Uart.h for MICROBLOCKS_FIX_TINY_BLE_CONFLICT in {uart}")
+        log(f"Patched Uart.h for MICROBLO(O)KS_FIX_TINY_BLE_CONFLICT in {uart}")
     elif new in text:
         log(f"Uart.h already patched: {uart}")
 
