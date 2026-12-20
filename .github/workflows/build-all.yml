@@ -1,0 +1,97 @@
+name: Build Firmware - All Boards
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list-envs:
+    name: List PlatformIO environments
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Parse platformio.ini
+        id: list
+        shell: bash
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          text = Path("platformio.ini").read_text(encoding="utf-8", errors="replace")
+          envs = re.findall(r"(?m)^\[env:([^\]]+)\]", text)
+          envs = [e.strip() for e in envs if e.strip()]
+          print("matrix=" + json.dumps({"include": [{"env": e} for e in envs]}))
+          print(f"count={len(envs)}")
+          print(f"Found {len(envs)} PlatformIO environments: {', '.join(envs)}")
+          PY
+
+      - name: Summary
+        run: |
+          echo "### Building ${{ steps.list.outputs.count }} PlatformIO environments" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo '${{ steps.list.outputs.matrix }}' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build ${{ matrix.env }}
+    needs: list-envs
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix: ${{ fromJson(needs.list-envs.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install platformio
+
+      - name: Prepare project config
+        env:
+          BOARD: ${{ matrix.env }}
+        run: python3 .github/scripts/prepare_build.py project "$BOARD"
+
+      - name: Install PlatformIO dependencies
+        env:
+          BOARD: ${{ matrix.env }}
+        run: pio pkg install -e "$BOARD"
+
+      - name: Prepare frameworks
+        env:
+          BOARD: ${{ matrix.env }}
+        run: python3 .github/scripts/prepare_build.py frameworks "$BOARD"
+
+      - name: Build firmware (${{ matrix.env }})
+        env:
+          BOARD: ${{ matrix.env }}
+        run: pio run -e "$BOARD"
+
+      - name: Upload firmware
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.env }}
+          path: |
+            .pio/build/${{ matrix.env }}/firmware.bin
+            .pio/build/${{ matrix.env }}/firmware.hex
+            .pio/build/${{ matrix.env }}/firmware.uf2
+          if-no-files-found: warn
+          retention-days: 14
