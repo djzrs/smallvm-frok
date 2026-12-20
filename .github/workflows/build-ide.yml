@@ -1,0 +1,112 @@
+name: Build IDE
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build IDE (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            os: ubuntu-latest
+          - target: windows
+            os: ubuntu-latest
+          - target: macos
+            os: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Read IDE version
+        id: version
+        shell: bash
+        run: |
+          version=$(head -n 1 app/versions | sed -E 's/^IDE //')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "IDE version: $version"
+
+      - name: Install packaging tools (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip fakeroot dpkg-dev
+
+      - name: Install Electron dependencies
+        working-directory: electron
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm ci --no-audit --no-fund
+
+      - name: Download Electron runtime
+        working-directory: electron
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          electron_version=$(node -p "require('./package.json').devDependencies.electron.replace(/^[^0-9]*/, '')")
+          tag="v$electron_version"
+          case "$TARGET" in
+            linux) platform="linux-x64" ;;
+            windows) platform="win32-x64" ;;
+            macos) platform="darwin-arm64" ;;
+            *) echo "Unknown target: $TARGET" >&2; exit 1 ;;
+          esac
+          file="electron-$tag-$platform.zip"
+          url="https://github.com/electron/electron/releases/download/$tag/$file"
+          echo "Downloading $url"
+          curl -fL --retry 3 --retry-delay 5 -o "$file" "$url"
+          ls -lh "$file"
+
+      - name: Build IDE package
+        working-directory: electron
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          IDE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          chmod +x ../tools/buildFileList.sh ./pack.sh \
+            ./packagers/linux/prepack.sh \
+            ./packagers/windows/prepack.sh \
+            ./packagers/macos/prepack.sh \
+            ./packagers/linux/deb/build-deb.sh \
+            ./packagers/linux/deb/postinst \
+            ./packagers/linux/deb/prerm \
+            ./packagers/linux/deb/microblocks \
+            ./packagers/windows/build-installer.sh
+          bash pack.sh "$TARGET" "$IDE_VERSION"
+          case "$TARGET" in
+            linux) expected="out/microblocks-linux.zip out/microblocks-amd64.deb" ;;
+            windows) expected="out/microblocks-windows.zip" ;;
+            macos) expected="out/microblocks-macos.zip" ;;
+          esac
+          for f in $expected; do
+            if [ ! -s "$f" ]; then
+              echo "Build output missing: $f" >&2
+              exit 1
+            fi
+          done
+          ls -lh out
+
+      - name: Upload IDE artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ide-${{ matrix.target }}
+          path: electron/out/*
+          if-no-files-found: error
+          retention-days: 14
