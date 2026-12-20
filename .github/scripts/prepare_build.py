@@ -231,7 +231,7 @@ def patch_project(env: str) -> None:
         # Seeed's XIAO_m0 variant only defines PIN_LED_RXL/PIN_LED_TXL when
         # TXRXLED_ENABLE is set; vm/ioPrims.cpp uses them for ARDUINO_SEEED_XIAO_M0.
         add_build_flags(env, ["-D TXRXLED_ENABLE"])
-    elif env in ("m5core2", "freenoveCamera", "m5stick-plus2"):
+    elif env in ("m5core2", "freenoveCamera", "m5stick-plus2", "m5stack-fire", "xesgame"):
         # Place the experimental Jacdac interrupt code in flash for these
         # IRAM-tight PSRAM boards; the code otherwise overflows iram0_0_seg.
         path = ROOT / "vm" / "jacdacPrims.cpp"

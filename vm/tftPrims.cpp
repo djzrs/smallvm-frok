@@ -1388,7 +1388,7 @@ uint16_t bufferPixels[BUFFER_PIXELS_SIZE];
 	#elif defined(DF_K10)
 		void tftInit() {
 			Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCLK, TFT_MOSI, TFT_MISO);
-			tft = new Arduino_ILI9341(bus, TFT_RST, 0, false, TFT_WIDTH, TFT_HEIGHT);
+			tft = new Arduino_ILI9341(bus, TFT_RST, 0, false);
 			if (!tft->begin()) {
 				outputString("tftInit() failed!");
 			} else {
