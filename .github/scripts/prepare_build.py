@@ -23,38 +23,103 @@ def log(message: str) -> None:
     print(f"[prepare_build] {message}", flush=True)
 
 
+def env_bounds(lines, env):
+    """Return (start, end) line indices of the [env:<env>] section."""
+    start = end = None
+    for i, line in enumerate(lines):
+        m = re.match(r"^\[env:([^\]]+)\]", line)
+        if not m:
+            continue
+        if start is not None:
+            end = i
+            break
+        if m.group(1).strip() == env:
+            start = i
+    if start is not None and end is None:
+        end = len(lines)
+    return start, end
+
+
+def add_build_flags(env: str, flags) -> None:
+    """Append build flags to the given env's build_flags in platformio.ini."""
+    ini = ROOT / "platformio.ini"
+    text = ini.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines(keepends=True)
+    start, end = env_bounds(lines, env)
+    if start is None:
+        log(f"Environment {env} not found in platformio.ini")
+        return
+    missing = [f for f in flags if f not in "".join(lines[start:end])]
+    if not missing:
+        log(f"Build flags already present for {env}")
+        return
+    for i in range(start + 1, end):
+        m = re.match(r"^(\s*)build_flags\s*=\s*(.*?)(\r?\n)?$", lines[i])
+        if not m:
+            continue
+        if m.group(2).strip():
+            eol = m.group(3) or "\n"
+            body = lines[i].rstrip("\r\n")
+            lines[i] = body + " " + " ".join(missing) + eol
+        else:
+            insertion = [f"\t{f}\n" for f in missing]
+            lines[i + 1:i + 1] = insertion
+        ini.write_text("".join(lines), encoding="utf-8", newline="")
+        log(f"Added build flags {' '.join(missing)} for {env}")
+        return
+    lines[start + 1:start + 1] = ["build_flags = " + " ".join(missing) + "\n"]
+    ini.write_text("".join(lines), encoding="utf-8", newline="")
+    log(f"Added build flags {' '.join(missing)} for {env}")
+
+
 def patch_project(env: str) -> None:
     """Adjust platformio.ini before PlatformIO resolves dependencies."""
     # The H7 STM32 core (ststm32@19.7.0) has no GPIO BRR register, which
     # recent Adafruit GFX Library releases use directly on STM32.  The last
     # version that compiles with this core is 1.11.11.  Only patch the
     # in-memory copy of platformio.ini used by this CI job.
-    if env != "weact_h743vitx":
-        return
-
-    ini = ROOT / "platformio.ini"
-    text = ini.read_text(encoding="utf-8", errors="replace")
-    lines = text.splitlines(keepends=True)
-    section = None
-    changed = False
-    out = []
-    for line in lines:
-        m = re.match(r"^\[env:([^\]]+)\]", line)
-        if m:
-            section = m.group(1).strip()
-        if section == env and re.match(r"^\s*Adafruit GFX Library\s*$", line):
-            newline = re.sub(
-                r"(^\s*)Adafruit GFX Library(\s*)$",
-                r"\1Adafruit GFX Library@1.11.11\2",
-                line,
-            )
-            if newline != line:
-                changed = True
-                line = newline
-        out.append(line)
-    if changed:
-        ini.write_text("".join(out), encoding="utf-8")
-        log(f"Pinned Adafruit GFX Library@1.11.11 for {env} in platformio.ini")
+    if env == "weact_h743vitx":
+        ini = ROOT / "platformio.ini"
+        text = ini.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines(keepends=True)
+        section = None
+        changed = False
+        out = []
+        for line in lines:
+            m = re.match(r"^\[env:([^\]]+)\]", line)
+            if m:
+                section = m.group(1).strip()
+            if section == env and re.match(r"^\s*Adafruit GFX Library\s*$", line):
+                newline = re.sub(
+                    r"(^\s*)Adafruit GFX Library(\s*)$",
+                    r"\1Adafruit GFX Library@1.11.11\2",
+                    line,
+                )
+                if newline != line:
+                    changed = True
+                    line = newline
+            out.append(line)
+        if changed:
+            ini.write_text("".join(out), encoding="utf-8", newline="")
+            log(f"Pinned Adafruit GFX Library@1.11.11 for {env} in platformio.ini")
+        else:
+            log(f"No project config patch needed for {env}")
+    elif env == "xiao-samd21":
+        # Seeed's XIAO_m0 variant only defines PIN_LED_RXL/PIN_LED_TXL when
+        # TXRXLED_ENABLE is set; vm/ioPrims.cpp uses them for ARDUINO_SEEED_XIAO_M0.
+        add_build_flags(env, ["-D TXRXLED_ENABLE"])
+    elif env in ("m5core2", "freenoveCamera"):
+        # Place the experimental Jacdac interrupt code in flash for these
+        # IRAM-tight PSRAM boards; the code otherwise overflows iram0_0_seg.
+        path = ROOT / "vm" / "jacdacPrims.cpp"
+        if not path.is_file():
+            log(f"No Jacdac source in this branch; skipping IRAM patch for {env}")
+            return
+        text = path.read_text(encoding="utf-8", errors="replace")
+        count = text.count("IRAM_ATTR")
+        if count:
+            path.write_text(text.replace("IRAM_ATTR", ""), encoding="utf-8", newline="")
+            log(f"Removed {count} IRAM_ATTR markers from jacdacPrims.cpp for {env}")
     else:
         log(f"No project config patch needed for {env}")
 
@@ -78,7 +143,7 @@ def patch_ring_buffers(pkgs: Path) -> None:
             r"(#define\s+SERIAL_BUFFER_SIZE\s+)(\d+)", repl, text
         )
         if new_text != text:
-            rb.write_text(new_text, encoding="utf-8")
+            rb.write_text(new_text, encoding="utf-8", newline="")
             log(f"Patched SERIAL_BUFFER_SIZE in {rb}")
 
 
@@ -97,7 +162,7 @@ def patch_adafruit_uart(pkgs: Path) -> None:
         "!defined(MICROBLOCK_FIX_TINY_BLE_CONFLICT)"
     )
     if old in text:
-        uart.write_text(text.replace(old, new, 1), encoding="utf-8")
+        uart.write_text(text.replace(old, new, 1), encoding="utf-8", newline="")
         log(f"Patched Uart.h for MICROBLO(O)KS_FIX_TINY_BLE_CONFLICT in {uart}")
     elif new in text:
         log(f"Uart.h already patched: {uart}")
