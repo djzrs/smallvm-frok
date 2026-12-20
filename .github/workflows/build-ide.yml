@@ -106,12 +106,25 @@ jobs:
             windows) zipfile="out/microblocks-windows.zip" ;;
             macos) zipfile="out/microblocks-macos.zip" ;;
           esac
-          unzip -Z1 "$zipfile" > /tmp/ide-files.txt
-          grep -q 'Kits and Boards/.*OLED\.ubl$' /tmp/ide-files.txt
-          grep -q 'Kits and Boards/.*mPython\.ubl$' /tmp/ide-files.txt
-          grep -q 'precompiled/vm_mpython\.bin$' /tmp/ide-files.txt
-          grep -q 'esp32/bootloader_dio_40m\.bin$' /tmp/ide-files.txt
-          echo "Verified shared app resources in $zipfile"
+          python3 - "$zipfile" <<'PY'
+          import sys, zipfile
+          archive = sys.argv[1]
+          names = zipfile.ZipFile(archive).namelist()
+          required = [
+              '掌控板 OLED.ubl',
+              '掌控板mPython.ubl',
+              'vm_mpython.bin',
+              'bootloader_dio_40m.bin',
+          ]
+          missing = [s for s in required if not any(n.endswith(s) for n in names)]
+          if missing:
+              print(f"Missing shared app resources in {archive}: {missing}")
+              print("Sample entries:")
+              for name in [n for n in names if '/app/' in n or '/resources/' in n][:40]:
+                  print(" ", name)
+              sys.exit(1)
+          print(f"Verified shared app resources in {archive}")
+          PY
 
       - name: Upload IDE artifact
         if: success()
