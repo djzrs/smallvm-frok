@@ -56,6 +56,6 @@ to '触摸' foo {
 }
 
 to '麦克风' {
-  return (analogReadOp 36)
+  return ('[sensors:microphone]')
 }
 

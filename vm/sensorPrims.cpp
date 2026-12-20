@@ -3217,6 +3217,9 @@ int readAnalogMicrophone() {
 	#if defined(ARDUINO_CITILAB_ED1)
 		int pin = 36; // Pin A0 on ED1
 		return (analogRead(pin) >> 2);
+	#elif defined(ARDUINO_Labplus_mPython)
+		int pin = 36; // onboard microphone (labeled P10 on the edge connector)
+		return (analogRead(pin) >> 2);
 	#elif defined(ARDUINO_Mbits) || defined(STEAMaker)
 		int pin = 35;
 		return (analogRead(pin) >> 2);
