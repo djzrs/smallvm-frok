@@ -6,6 +6,13 @@ This repository contains the source code for MicroBlocks.
 To learn more about MicroBlocks and how to use it please visit the MicroBlocks website,
 <http://microblocks.fun>
 
+## GitHub Actions 固件编译 ##
+
+本仓库提供手动触发的 GitHub Actions 固件编译工作流，支持全部板子（All Boards）和单板（Single Board）两种模式。详细操作步骤、固件下载和常见问题请见 [使用教程.md](使用教程.md)。
+
+- `Build Firmware - All Boards`：编译所选分支 `platformio.ini` 中的全部板子
+- `Build Firmware - Single Board`：编译指定单板（输入 `board`，例如 `microbit`）
+
 ## What is MicroBlocks? ##
 
 [MicroBlocks](http://microblocks.fun) is a free, live, blocks programming system
