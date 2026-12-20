@@ -1,0 +1,12 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+variables _fx_count
+
+  spec ' ' 'fx_tick' 'fx tick'
+
+to fx_tick {
+  _fx_count += 1
+  if (_fx_count > 10) {sendBroadcast 'ten'}
+}

@@ -1,0 +1,40 @@
+module 'Jacdac Gyroscope' Input
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+choices jacdac_gyroAxis x y z
+tags jacdac elecfreaks gyro gyroscope rotation sensor
+description 'The Jacdac gyroscope module (for example the ELECFREAKS gyroscope). Reports how fast the module is turning around each axis, in degrees per second: about 0 when it is still. Number 1 is the first gyroscope plugged in.'
+
+  spec 'r' 'jacdac_gyroRate' 'Jacdac gyroscope _ rotation rate _ (degrees/s)' 'num menu.jacdac_gyroAxis' 1 'x'
+  spec 'r' 'jacdac_gyroRates' 'Jacdac gyroscope _ rotation rates x y z' 'num' 1
+
+to jacdac_gyroRate n axis {
+  comment 'One axis of jacdac_gyroRates.'
+  local 'i' ('[data:find]' axis ('[data:makeList]' 'x' 'y' 'z'))
+  if (i < 1) {return 0}
+  return (at i (jacdac_gyroRates n))
+}
+
+to jacdac_gyroRates n {
+  comment 'Gyroscope service 0x1e1b06f2, reading register 0x101: three i12.20 values, x, y and z in degrees per second (12 bytes). The core library keeps one 4-byte value, so this reads the whole reading from the VM''s reading table. Each value uses only its top three bytes (i12.12), so it fits in a MicroBlocks integer.'
+  local 'role' ('_jd_role' 505087730 n true)
+  if (('_jd_reading' role) == false) {return ('[data:makeList]' 0 0 0)}
+  if ((at 18 role) == 0) {return ('[data:makeList]' 0 0 0)}
+  local 'r' ('[jacdac:reading]' (at 18 role))
+  if (not (isType r 'list')) {return ('[data:makeList]' 0 0 0)}
+  local 'bytes' (at 3 r)
+  if ((size bytes) < 12) {return ('[data:makeList]' 0 0 0)}
+  local 'result' ('[data:makeList]')
+  for p ('[data:makeList]' 1 5 9) {
+    local 'v' (((at (p + 1) bytes) | ((at (p + 2) bytes) << 8)) | ((at (p + 3) bytes) << 16))
+    if (v > 8388607) {v = (v - 16777216)}
+    comment 'v is degrees per second times 4096: round to whole degrees.'
+    if (v < 0) {
+      '[data:addLast]' (0 - (((0 - v) + 2048) / 4096)) result
+    } else {
+      '[data:addLast]' ((v + 2048) / 4096) result
+    }
+  }
+  return result
+}

@@ -1,0 +1,567 @@
+module 'Nezha ESP32' Output
+author 'Elecfreaks Team'
+version 1 5
+depends 'SmartIoT Space' _Microphone Widgets
+tags nezha esp32 onboard button rgb display sound gyro
+choices nezha32_portMenu J1 J2 J3 J4
+choices nezha32_pressReleaseMenu pressed released
+choices nezha32_buttonMenu A B C 'A+B' 'A+C' 'B+C'
+choices nezha32_titleBarState show hide
+choices nezha32_melodyMenu 'C D E F G A B C5' 'C5 B A G F E D C' 'C E G C5' 'C F A C5' 'C D E C C D E C' 'G G A G C5 B'
+choices nezha32_soundName 'Chinese style' country symphony lyrical Japanese punk pop 'jazz music' blues 'door opening' 'birthday song' wind rain thunder
+choices nezha32_axisMenu X Y Z
+choices nezha32_attitudeMenu pitch yaw roll
+description 'Onboard buttons
+
+RGB LED
+
+Screen display
+
+Sound control
+
+Gyroscope
+
+Port IO pin lookup'
+variables _nezha32_buttonEdges _nezha32_buttonLoopStarted _nezha32_buttonLoopHeartbeat _nezha32_buttonRawMask _nezha32_buttonRawSince _nezha32_buttonStableMask _nezha32_buttonPhase _nezha32_buttonCandidateMask _nezha32_buttonCandidateSince _nezha32_buttonActiveMask _efsound_tempo _efsound_play_id _efsound_bg_melody _efsound_bg_bpm
+
+  spec 'r' 'nezha32_buttonEvent' 'button _ _ ?' 'menu.nezha32_buttonMenu menu.nezha32_pressReleaseMenu' 'A' 'pressed'
+  space
+  space
+  spec 'r' 'nezha32_getAttitudeAngle' 'gyroscope _ angle (degrees)' 'menu.nezha32_attitudeMenu' 'yaw'
+  spec 'r' 'nezha32_getGaryAcc' 'acceleration of _ axis of the gyroscope (unit g)' 'menu.nezha32_axisMenu' 'X'
+  spec 'r' 'nezha32_calibration' 'calibrate gyroscope'
+  spec ' ' '[elfreaks_dev_sensor:yawReset]' 'reset gyroscope yaw'
+  space
+  space
+  spec 'r' '[elfreaks_dev_sensor:lightLevel]' 'Nezha light level (unit lux)'
+  spec 'r' 'nezha32_noiseDb' 'Nezha loudness (dB)'
+  space
+  space
+  spec ' ' 'nezha32_board_rgb' 'set RGB LED _ to _' 'menu.range:1-3 color' 1
+  spec ' ' 'nezha32_board_rgb_all' 'set all RGB LEDs to _' 'color'
+  spec ' ' 'nezha32_board_rgb_off' 'turn off _ RGB LED' 'menu.range:1-3' 1
+  spec ' ' 'nezha32_board_rgb_off_all' 'turn off all RGB LEDs'
+  space
+  space
+  spec ' ' 'nezha32_lvgl_title_bar' '_ title bar' 'menu.nezha32_titleBarState' 'show'
+  space
+  space
+  spec ' ' 'nezha32_sound_set_volume' 'set volume to _ %' 'num' 100
+  spec ' ' 'nezha32_play_melody' 'play melody _ at tempo _ bpm' 'str.nezha32_melodyMenu num' 'C D E F G A B C5' 120
+  spec ' ' 'nezha32_play_sound' 'play sound _' 'menu.nezha32_soundName' 'Chinese style'
+  spec ' ' 'nezha32_sound_play_tone' 'play tone _ Hz for _ ms' 'num num' 440 500
+  spec ' ' 'nezha32_sound_stop_all_sounds' 'stop all sounds'
+  space
+  space
+  spec 'r' 'nezha32_getIoNum' 'pin for port _ _' 'menu.nezha32_portMenu menu.range:1-2' 'J1' 1
+
+to _efsound_background_loop {
+  local 'my_id' 0
+  repeatUntil (or (_efsound_bg_melody == '') (my_id == _efsound_play_id)) {
+    my_id = _efsound_play_id
+    _efsound_play_melody_once _efsound_bg_melody my_id
+  }
+}
+
+to _efsound_canonical_sound_name soundName {
+  if (or (soundName == '中国风') (soundName == '中國風')) {return 'Chinese style'}
+  if (or (soundName == '乡村') (soundName == '鄉村')) {return 'country'}
+  if (or (soundName == '交响') (soundName == '交響')) {return 'symphony'}
+  if (soundName == '抒情') {return 'lyrical'}
+  if (soundName == '日式') {return 'Japanese'}
+  if (soundName == '朋克') {return 'punk'}
+  if (soundName == '流行') {return 'pop'}
+  if (soundName == '爵士') {return 'jazz music'}
+  if (or (soundName == '蓝调') (soundName == '藍調')) {return 'blues'}
+  if (or (soundName == '开门声') (soundName == '開門聲')) {return 'door opening'}
+  if (soundName == '生日歌') {return 'birthday song'}
+  if (or (soundName == '风声') (soundName == '風聲')) {return 'wind'}
+  if (or (soundName == '雨声') (soundName == '雨聲')) {return 'rain'}
+  if (or (soundName == '打雷声') (soundName == '打雷聲')) {return 'thunder'}
+  return soundName
+}
+
+to _efsound_init {
+  if (_efsound_tempo <= 0) {_efsound_tempo = 120}
+  if (_efsound_play_id == 0) {_efsound_play_id = 1}
+}
+
+to _efsound_note_frequency_from_string note {
+  note = (_efsound_upper_trimmed note)
+  if (or (note == '') (or (note == '-') (note == 'R'))) {
+    return 0
+  }
+  local 'name' (at 1 note)
+  local 'pos' 2
+  if ((size note) >= 2) {
+    local 'acc' (at 2 note)
+    if (or (acc == '#') (acc == 'B')) {
+      name = ('[data:join]' name acc)
+      pos = 3
+    }
+  }
+  local 'octave' 4
+  if ((size note) >= pos) {
+    local 'ch' ('[data:unicodeAt]' pos note)
+    if (and (48 <= ch) (ch <= 57)) {
+      octave = (ch - 48)
+    }
+  }
+  local 'semitone' (_efsound_semitone name)
+  if (semitone <= 0) {
+    return 0
+  }
+  local 'freqs' ('[data:makeList]' 262 277 294 311 330 349 370 392 415 440 466 494)
+  local 'freq' (at semitone freqs)
+  if (octave < 4) {
+    repeat (4 - octave) {
+      freq = (freq / 2)
+    }
+  } else {
+    repeat (octave - 4) {
+      freq = (freq * 2)
+    }
+  }
+  return freq
+}
+
+to _efsound_play_melody_once melody playId {
+  local 'tokens' ('[data:split]' melody ' ')
+  for i (size tokens) {
+    if (and (playId > 0) (playId != _efsound_play_id)) {return (booleanConstant false)}
+    local 'token' (at i tokens)
+    if (token != '') {
+      _efsound_play_melody_token token _efsound_bg_bpm playId
+    }
+  }
+  return (booleanConstant true)
+}
+
+to _efsound_play_melody_token token bpm playId {
+  if (and (playId > 0) (playId != _efsound_play_id)) {return 0}
+  token = (_efsound_upper_trimmed token)
+  if (token == '') {
+    return 0
+  }
+  local 'note_part' token
+  local 'duration_units' 4
+  local 'colon' ('[data:find]' ':' token)
+  if (colon > 0) {
+    note_part = ('[data:copyFromTo]' token 1 (colon - 1))
+    duration_units = ('[data:convertType]' ('[data:copyFromTo]' token (colon + 1)) 'number')
+    if (duration_units <= 0) {
+      duration_units = 4
+    }
+  }
+  local 'duration' (((60000 / bpm) * duration_units) / 4)
+  duration = (minimum 60000 duration)
+  local 'freq' (_efsound_note_frequency_from_string note_part)
+  if (freq <= 0) {
+    '[elfreaks_dev_sensor:stopTone]'
+  } else {
+    '[elfreaks_dev_sensor:startTone]' freq
+  }
+  local 'remaining' duration
+  repeatUntil (or (remaining <= 0) (and (playId > 0) (playId != _efsound_play_id))) {
+    waitMillis (minimum 20 remaining)
+    remaining = (remaining - 20)
+  }
+  if (and (playId > 0) (playId != _efsound_play_id)) {
+    return 0
+  }
+  if (freq > 0) {
+    '[elfreaks_dev_sensor:stopTone]'
+  }
+}
+
+to _efsound_semitone note {
+  note = (_efsound_upper_trimmed note)
+  if (note == 'C') {
+    return 1
+  }
+  if (or (note == 'C#') (note == 'DB')) {
+    return 2
+  }
+  if (note == 'D') {
+    return 3
+  }
+  if (or (note == 'D#') (note == 'EB')) {
+    return 4
+  }
+  if (or (note == 'E') (note == 'FB')) {
+    return 5
+  }
+  if (or (note == 'F') (note == 'E#')) {
+    return 6
+  }
+  if (or (note == 'F#') (note == 'GB')) {
+    return 7
+  }
+  if (note == 'G') {
+    return 8
+  }
+  if (or (note == 'G#') (note == 'AB')) {
+    return 9
+  }
+  if (note == 'A') {
+    return 10
+  }
+  if (or (note == 'A#') (note == 'BB')) {
+    return 11
+  }
+  if (or (note == 'B') (note == 'CB')) {
+    return 12
+  }
+  return 0
+}
+
+to _efsound_sound_asset_name soundName {
+  soundName = (_efsound_canonical_sound_name soundName)
+  if (soundName == 'Chinese style') {
+    return 'china_style'
+  }
+  if (soundName == 'country') {
+    return 'country'
+  }
+  if (soundName == 'symphony') {
+    return 'symphony'
+  }
+  if (soundName == 'lyrical') {
+    return 'lyrical'
+  }
+  if (soundName == 'Japanese') {
+    return 'japanese'
+  }
+  if (soundName == 'punk') {
+    return 'punk_music'
+  }
+  if (soundName == 'pop') {
+    return 'pop_music'
+  }
+  if (soundName == 'jazz music') {
+    return 'jazz'
+  }
+  if (soundName == 'blues') {
+    return 'blues'
+  }
+  if (soundName == 'door opening') {
+    return 'door_open'
+  }
+  if (soundName == 'birthday song') {
+    return 'birthday'
+  }
+  if (soundName == 'wind') {
+    return 'wind'
+  }
+  if (soundName == 'rain') {
+    return 'rain'
+  }
+  if (soundName == 'thunder') {
+    return 'thunder'
+  }
+  return ('[data:join]' '' soundName)
+}
+
+to _efsound_upper_trimmed s {
+  local 'result' (newList (size s))
+  '[data:delete]' 'all' result
+  for i (size s) {
+    local 'ch' ('[data:unicodeAt]' i s)
+    if (ch > 32) {
+      if (and (97 <= ch) (ch <= 122)) {ch = (ch - 32)}
+      '[data:addLast]' ch result
+    }
+  }
+  return ('[data:unicodeString]' result)
+}
+
+to _nezha32_buttonEdgeEntry key {
+  if (_nezha32_buttonEdges == 0) {_nezha32_buttonEdges = ('[data:makeList]')}
+  for edge _nezha32_buttonEdges {
+    if ((at 1 edge) == key) {return edge}
+  }
+  local 'newEdge' ('[data:makeList]' key false false false)
+  '[data:addLast]' newEdge _nezha32_buttonEdges
+  return newEdge
+}
+
+to _nezha32_buttonEnsureLoop {
+  if _nezha32_buttonLoopStarted {if (and (_nezha32_buttonLoopHeartbeat != 0) ((millisSince _nezha32_buttonLoopHeartbeat) < 200)) {
+    return
+  }}
+  _nezha32_buttonLoopStarted = true
+  sendBroadcast '_nezha32_buttonLoop'
+}
+
+to _nezha32_buttonLoop {
+  forever {
+    _nezha32_buttonLoopHeartbeat = (millisOp)
+    _nezha32_buttonPoll
+    waitMillis 10
+  }
+}
+
+to _nezha32_buttonMask {
+  local 'mask' 0
+  if ('[elfreaks_dev_sensor:buttonA]') {
+    mask += 1
+  }
+  if ('[elfreaks_dev_sensor:buttonB]') {
+    mask += 2
+  }
+  if ('[elfreaks_dev_sensor:buttonC]') {
+    mask += 4
+  }
+  return mask
+}
+
+to _nezha32_buttonName mask {
+  if (mask == 1) {return 'A'}
+  if (mask == 2) {return 'B'}
+  if (mask == 4) {return 'C'}
+  if (mask == 3) {return 'A+B'}
+  if (mask == 5) {return 'A+C'}
+  if (mask == 6) {return 'B+C'}
+  return ''
+}
+
+to _nezha32_buttonPoll {
+  local 'now' (millisOp)
+  local 'raw' (_nezha32_buttonMask)
+  if (raw != _nezha32_buttonRawMask) {
+    _nezha32_buttonRawMask = raw
+    _nezha32_buttonRawSince = now
+  }
+  if (and (raw != _nezha32_buttonStableMask) ((millisSince _nezha32_buttonRawSince) >= 20)) {
+    _nezha32_buttonStableMask = raw
+  }
+  local 'mask' _nezha32_buttonStableMask
+  if (_nezha32_buttonPhase == 0) {
+    if (mask == 0) {return}
+    if (mask == 7) {
+      _nezha32_buttonPhase = 3
+      return
+    }
+    _nezha32_buttonCandidateMask = mask
+    _nezha32_buttonCandidateSince = now
+    if (or (mask == 3) (or (mask == 5) (mask == 6))) {
+      _nezha32_buttonQueueEvent mask 'pressed'
+      _nezha32_buttonActiveMask = mask
+      _nezha32_buttonPhase = 2
+    } else {
+      _nezha32_buttonPhase = 1
+    }
+    return
+  }
+  if (_nezha32_buttonPhase == 1) {
+    if (mask == 0) {
+      _nezha32_buttonQueueEvent _nezha32_buttonCandidateMask 'pressed'
+      _nezha32_buttonQueueEvent _nezha32_buttonCandidateMask 'released'
+      _nezha32_buttonPhase = 0
+      return
+    }
+    if ((millisSince _nezha32_buttonCandidateSince) >= 50) {
+      _nezha32_buttonQueueEvent _nezha32_buttonCandidateMask 'pressed'
+      _nezha32_buttonActiveMask = _nezha32_buttonCandidateMask
+      _nezha32_buttonPhase = 2
+      return
+    }
+    if (mask == 7) {
+      _nezha32_buttonPhase = 3
+      return
+    }
+    if (mask != _nezha32_buttonCandidateMask) {
+      if (and ((mask & _nezha32_buttonCandidateMask) != 0) (or (mask == 3) (or (mask == 5) (mask == 6)))) {
+        _nezha32_buttonQueueEvent mask 'pressed'
+        _nezha32_buttonActiveMask = mask
+        _nezha32_buttonPhase = 2
+        return
+      }
+      if ((mask & _nezha32_buttonCandidateMask) == 0) {
+        _nezha32_buttonQueueEvent _nezha32_buttonCandidateMask 'pressed'
+        _nezha32_buttonQueueEvent _nezha32_buttonCandidateMask 'released'
+        _nezha32_buttonCandidateMask = mask
+        _nezha32_buttonCandidateSince = now
+        return
+      }
+    }
+    return
+  }
+  if (_nezha32_buttonPhase == 2) {
+    if ((mask & _nezha32_buttonActiveMask) != _nezha32_buttonActiveMask) {
+      _nezha32_buttonQueueEvent _nezha32_buttonActiveMask 'released'
+      _nezha32_buttonPhase = 3
+    }
+  }
+  if (and (_nezha32_buttonPhase == 3) (mask == 0)) {
+    _nezha32_buttonPhase = 0
+    _nezha32_buttonActiveMask = 0
+  }
+}
+
+to _nezha32_buttonQueueEvent mask event {
+  local 'button' (_nezha32_buttonName mask)
+  if (button == '') {
+    return
+  }
+  local 'entry' (_nezha32_buttonEdgeEntry button)
+  if (event == 'pressed') {
+    atPut 3 entry true
+  }
+  if (event == 'released') {
+    atPut 4 entry true
+  }
+}
+
+to _nezha32_stop_melody {
+  _efsound_play_id += 1
+  _efsound_bg_melody = ''
+  '[elfreaks_dev_sensor:stopTone]'
+}
+
+to efsound_set_tempo bpm {
+  if (bpm > 0) {_efsound_tempo = (maximum 1 bpm)}
+}
+
+to nezha32_board_rgb led color {
+  '[elfreaks_dev_sensor:boardRgbSet]' (led - 1) ((color >> 16) & 255) ((color >> 8) & 255) (color & 255)
+}
+
+to nezha32_board_rgb_all color {
+  '[elfreaks_dev_sensor:boardRgbSetAll]' ((color >> 16) & 255) ((color >> 8) & 255) (color & 255)
+}
+
+to nezha32_board_rgb_off led {
+  '[elfreaks_dev_sensor:boardRgbSet]' (led - 1) 0 0 0
+}
+
+to nezha32_board_rgb_off_all {
+  '[elfreaks_dev_sensor:boardRgbSetAll]' 0 0 0
+}
+
+to nezha32_buttonEvent button event {
+  _nezha32_buttonEnsureLoop
+  local 'entry' (_nezha32_buttonEdgeEntry button)
+  if (or (event == 'pressed') (event == '按下')) {
+    if (at 3 entry) {
+      atPut 3 entry false
+      return true
+    }
+    return false
+  }
+  if (or (event == 'released') (event == '松开')) {
+    if (at 4 entry) {
+      atPut 4 entry false
+      return true
+    }
+  }
+  return false
+}
+
+to nezha32_calibration {
+  if (not ('[elfreaks_dev_sensor:startCalibration]')) {return false}
+  repeatUntil ('[elfreaks_dev_sensor:calibrationComplete]') {
+    waitMillis 10
+  }
+  return ('[elfreaks_dev_sensor:calibrationSuccessful]')
+}
+
+to nezha32_getAttitudeAngle attitude {
+  local 'index' 0
+  if (attitude == 'yaw') {
+    index = 1
+  } (attitude == 'roll') {
+    index = 2
+  }
+  return ('[elfreaks_dev_sensor:getAttitudeAngle]' index)
+}
+
+to nezha32_getGaryAcc axis {
+  local 'ax' 0
+  if (axis == 'Y') {
+    ax = 1
+  } (axis == 'Z') {
+    ax = 2
+  }
+  return ('[elfreaks_dev_sensor:getGaryAcc]' ax)
+}
+
+to nezha32_getIoNum port ioNum {
+  local 'portNum' 1
+  if (port == 'J2') {
+    portNum = 2
+  } (port == 'J3') {
+    portNum = 3
+  } (port == 'J4') {
+    portNum = 4
+  }
+  if (ioNum > 2) {
+    ioNum = 2
+  } (ioNum < 1) {
+    ioNum = 1
+  }
+  return ('[elfreaks_dev_sensor:getIoNum]' portNum ioNum)
+}
+
+to nezha32_lvgl_title_bar state {
+  if (or (state == 'hide') (or (state == '隐藏') (state == '隱藏'))) {
+    '[elfreaks_dev_sensor:screenSetTitleBarVisible]' false
+  } else {
+    '[elfreaks_dev_sensor:screenSetTitleBarVisible]' true
+  }
+}
+
+to nezha32_noiseDb {
+  comment 'Start dB capture, then yield only this task for up to 50 ms while
+the first asynchronous PCM block becomes a valid dB snapshot.'
+  repeat 5 {
+    if ('[elfreaks_dev_sensor:noiseDbReady]') {return ('[elfreaks_dev_sensor:noiseDb]')}
+    waitMillis 10
+  }
+  return ('[elfreaks_dev_sensor:noiseDb]')
+}
+
+to nezha32_play_melody melody bpm {
+  _efsound_init
+  if ((_efsound_upper_trimmed melody) == '') {
+    _nezha32_stop_melody
+    return 0
+  }
+  if (bpm <= 0) {
+    bpm = _efsound_tempo
+  }
+  efsound_set_tempo bpm
+  _efsound_play_id += 1
+  _efsound_bg_melody = melody
+  _efsound_bg_bpm = bpm
+  sendBroadcast '_efsound_background_loop'
+}
+
+to nezha32_play_sound soundName {
+  local 'ok' ('[elfreaks_dev_sensor:playSoundByName]' (_efsound_sound_asset_name soundName) true)
+  if ok {
+    _efsound_play_id += 1
+    _efsound_bg_melody = ''
+  }
+}
+
+to nezha32_sound_play_tone frequency ms {
+  if (ms <= 0) {return ('[elfreaks_dev_sensor:startTone]' frequency)}
+  ms = (minimum 60000 ms)
+  local 'ok' ('[elfreaks_dev_sensor:startTimedTone]' frequency ms)
+  if ok {
+    waitMillis ms
+  }
+  return ok
+}
+
+to nezha32_sound_set_volume volume {
+  volume = (maximum 0 volume)
+  volume = (minimum 100 volume)
+  '[elfreaks_dev_sensor:setSpeakerVolumePercent]' volume
+}
+
+to nezha32_sound_stop_all_sounds {
+  _nezha32_stop_melody
+}
+

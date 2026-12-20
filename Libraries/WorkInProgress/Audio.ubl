@@ -1,0 +1,139 @@
+module Audio Output
+author MicroBlocks
+version 1 0
+choices audio_channel left right both
+description '
+Streaming monophonic audio input (I2S) and output (either I2S or a GPIO pin) on boards that support it. When outputting audio to a GPIO pin, if the pin has a hardware DAC, use the DAC. Otherise, use fast PCM. An audio buffer is a list of signed, 16-bit samples.
+
+Only supports a single output stream; you cannot stream audio to multiple pins simultaneously.
+
+Supported boards:
+	ESP32 (all versions)
+Support comming
+	Raspberry Pi Pico and Pico2
+	micro:bit V2, Calliope V3, and other nRF52x boards
+'
+variables _audioFrequencies _audioSampleRate _audioHalfPeriod
+
+  spec ' ' 'audio_start_input' 'start i2s input sample rate _ in pin _ use PDM _ #BR# bit clock pin _ word clock pin _' 'num num bool num num' 16000 6 false 5 4
+  spec ' ' 'audio_start_output' 'start i2s output sample rate _ out pin _ #BR# bit clock pin _ word clock pin _' 'num num num num' 16000 7 15 16
+  spec ' ' 'audio_stop' 'stop i2s'
+  space
+  spec ' ' 'startGpioOutputSample' 'start gpio output sample rate _ out pin _' 'num num' 16000 0
+  spec ' ' '[sound:gpioOutputEnd]' 'stop gpio output'
+  space
+  spec ' ' 'audio_writeSamples' 'write audio samples _' 'str' 'aList'
+  spec 'r' 'audio_readSamples' 'read audio _ samples from channel _' 'num menu.audio_channel' 256 'both'
+  space
+  spec ' ' 'audio_playMIDIKey' 'play midi key _' 'num' 60
+  spec ' ' 'audio_stopTone' 'stop tone'
+  space
+  spec ' ' '_audio_toneLoop' '_audio_toneLoop'
+
+to _audio_toneLoop {
+  comment 'Tone loop for I2S.
+Assumes that I2S output has been started.'
+  if (0 == _audioSampleRate) {
+    comment 'I2S output is not started.'
+    return 0
+  }
+  local 'sampleMicros' (1000000 / _audioSampleRate)
+  local 'out' (newList 30)
+  '[data:delete]' 'all' out
+  local 'isHigh' (booleanConstant false)
+  local 'usecsRemaining' _audioHalfPeriod
+  forever {
+    if (_audioHalfPeriod > 0) {
+      usecsRemaining += (0 - sampleMicros)
+      if (usecsRemaining < 0) {
+        isHigh = (not isHigh)
+        usecsRemaining += _audioHalfPeriod
+      }
+      '[data:addLast]' (ifExpression isHigh 1000 -1000) out
+      if ((size out) >= 64) {
+        audio_writeSamples out
+        '[data:delete]' 'all' out
+      }
+    }
+  }
+}
+
+to audio_playMIDIKey key {
+  if (_audioFrequencies == 0) {_audioFrequencies = ('[data:makeList]' 261626 277183 293665 311127 329628 349228 369994 391995 415305 440000 466164 493883 246942 277183 277183 311127 311127 349228 329628 369994 369994 415305 415305 466164 466164 523252)}
+  local 'freq' (at ((key % 12) + 1) _audioFrequencies)
+  local 'octave' ((key / 12) - 5)
+  if (octave < 0) {
+    repeat (absoluteValue octave) {
+      freq = (freq / 2)
+    }
+  }
+  repeat octave {
+    freq = (freq * 2)
+  }
+  _audioHalfPeriod = (500000000 / freq)
+  sendBroadcast '_audio_toneLoop'
+}
+
+to audio_readSamples sampleCount optionalChannel {
+  comment 'Read the given number of samples from the I2S input device.
+Optional stereo channel argument is 0 - mixed, 1- left, 2 - right
+Result is a monophonic list of signed 16-bit samples.
+Note: This will fail if there is not enough memory to store
+the result plus a small read buffer.'
+  local 'channel' (0 + (argOrDefault 2 0))
+  local 'samples' (newList sampleCount)
+  '[data:delete]' 'all' samples
+  local 'buffer' (newList 128)
+  repeatUntil ((size samples) >= sampleCount) {
+    '[data:delete]' 'all' buffer
+    repeatUntil ((size buffer) > 0) {
+      '[sound:i2sReadSamples]' buffer channel (sampleCount - (size samples))
+      waitMillis 1
+    }
+    for s buffer {
+      '[data:addLast]' s samples
+    }
+  }
+  return samples
+}
+
+to audio_start_input sampleRate inputPin usePDM bitClockPin wordClockPin {
+  comment 'Start I2S input using the given pins.
+PDM microphone input is supported only on ESP32 boards.'
+  _audioSampleRate = sampleRate
+  '[sound:i2sBeginInput]' sampleRate inputPin usePDM bitClockPin wordClockPin
+}
+
+to audio_start_output sampleRate outputPin bitClockPin wordClockPin {
+  comment 'Start I2S output using the given pins.'
+  _audioSampleRate = sampleRate
+  '[sound:i2sBeginOutput]' sampleRate outputPin bitClockPin wordClockPin
+}
+
+to audio_stop {
+  comment 'This stops both I2S input and output.'
+  _audioSampleRate = 0
+  _audioHalfPeriod = 0
+  '[sound:i2sEnd]'
+}
+
+to audio_stopTone {
+  _audioHalfPeriod = 0
+}
+
+to audio_writeSamples sampleList {
+  local 'written' 0
+  repeatUntil (written == (size sampleList)) {
+    local 'n' ('[sound:writeSamples]' sampleList (written + 1))
+    written += n
+  }
+}
+
+to startGpioOutputSample sampleRate outputPin {
+  comment 'Start audio output on a GPIO pin.
+Uses the built-in DAC on DAC pins (25 and 26 on ESP32), otherwise PWM.
+Input (I2S) is not affected.'
+  '[sound:gpioOutputBegin]' sampleRate outputPin
+  _audioSampleRate = sampleRate
+}
+

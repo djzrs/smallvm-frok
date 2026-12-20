@@ -1,0 +1,349 @@
+module 'Nezha ESP32 Motor' Output
+author 'Elecfreaks Team'
+version 1 3
+choices nezhaMotor_TurnMode seconds degrees turns
+choices nezhaMotor_DriveMode seconds mm
+choices nezhaMotor_TurnDirection clockwise counterclockwise
+choices nezhaMotor_Port M1 M2 M3 M4
+choices nezhaMotor_TurnDirectionEx clockwise counterclockwise 'shortest path'
+choices nezhaMotor_DriveDirection forward backward
+choices nezhaMotor_AccelLevel low medium high
+choices nezhaMotor_PortEx M1 M2 M3 M4 All
+choices nezhaMotor_WaitMode 'no wait' 'wait until done'
+description 'Intelligent motor
+
+Vehicle motion control
+
+Previously named Nezha ESP32 Sport'
+
+  spec ' ' 'nezhaMotor_Start' 'start motor _ speed _ % direction _' 'menu.nezhaMotor_PortEx num menu.nezhaMotor_TurnDirection' 'M1' 50 'clockwise'
+  spec ' ' 'nezhaMotor_Stop' 'stop motor _' 'menu.nezhaMotor_PortEx' 'M1'
+  space
+  space
+  spec ' ' 'nezhaMotor_Reset' 'reset motor _ position' 'menu.nezhaMotor_PortEx' 'M1'
+  spec ' ' 'nezhaMotor_MoveRelative' 'turn motor _ speed _ % direction _ for _ _ : _' 'menu.nezhaMotor_PortEx num menu.nezhaMotor_TurnDirection num menu.nezhaMotor_TurnMode menu.nezhaMotor_WaitMode' 'M1' 50 'clockwise' 2 'seconds' 'wait until done'
+  spec ' ' 'nezhaMotor_MoveAbsolute' 'turn motor _ speed _ % direction _ to absolute angle _ : _' 'menu.nezhaMotor_PortEx num menu.nezhaMotor_TurnDirectionEx num menu.nezhaMotor_WaitMode' 'M1' 50 'shortest path' 0 'wait until done'
+  space
+  space
+  spec ' ' 'nezhaMotor_RobotSetWheelDiameter' 'set robot wheel diameter _ mm' 'num' 62
+  spec ' ' 'nezhaMotor_RobotSetMotors' 'set robot left wheel _ right wheel _' 'menu.nezhaMotor_Port menu.nezhaMotor_Port' 'M1' 'M2'
+  spec ' ' 'nezhaMotor_RobotMove' 'run robot left wheel speed _ % right wheel speed _ %' 'num num' 0 0
+  spec ' ' 'nezhaMotor_RobotTurnTo' 'turn robot at _ % speed with _ acceleration by _ degrees : _' 'num menu.nezhaMotor_AccelLevel num menu.nezhaMotor_WaitMode' 50 'medium' 0 'wait until done'
+  spec ' ' 'nezhaMotor_RobotDriveStraight' 'drive robot at _ % speed _ with _ acceleration for _ _ : _' 'num menu.nezhaMotor_DriveDirection menu.nezhaMotor_AccelLevel num menu.nezhaMotor_DriveMode menu.nezhaMotor_WaitMode' 50 'forward' 'medium' 2 'seconds' 'wait until done'
+  spec ' ' 'nezhaMotor_RobotStop' 'stop robot'
+  space
+  space
+  advanced
+  spec 'r' 'nezhaMotor_GetSpeed' 'read motor _ speed (degrees/sec)' 'menu.nezhaMotor_Port' 'M1'
+  spec 'r' 'nezhaMotor_GetAbsoluteAngle' 'read motor _ absolute angle (degrees)' 'menu.nezhaMotor_Port' 'M1'
+  spec 'r' 'nezhaMotor_GetRelativeAngle' 'read motor _ relative angle (degrees)' 'menu.nezhaMotor_Port' 'M1'
+
+to _nezhaMotor_ParseAccelLevel accel {
+  if (accel == 'low') {
+    return 0
+  } (accel == 'medium') {
+    return 1
+  } (accel == 'high') {
+    return 2
+  }
+  return 1
+}
+
+to _nezhaMotor_ParseDriveDirection dir {
+  if (dir == 'forward') {
+    return 0
+  } (dir == 'backward') {
+    return 1
+  }
+  return 0
+}
+
+to _nezhaMotor_ParseDriveMode mode {
+  if (mode == 'seconds') {
+    return 0
+  } (mode == 'mm') {
+    return 1
+  } (mode == 'cm') {
+    return 2
+  }
+  return 0
+}
+
+to _nezhaMotor_ParsePortEx port_name {
+  if (port_name == 'M2') {
+    return 1
+  } (port_name == 'M3') {
+    return 2
+  } (port_name == 'M4') {
+    return 3
+  } (port_name == 'All') {
+    return 255
+  }
+  return 0
+}
+
+to _nezhaMotor_ParseTurnDirectionEx dir {
+  if (dir == 'clockwise') {
+    return 0
+  } (dir == 'counterclockwise') {
+    return 1
+  } (dir == 'shortest path') {
+    return 2
+  }
+  return 0
+}
+
+to _nezhaMotor_ParseTurnMode mode {
+  if (mode == 'seconds') {
+    return 0
+  } (mode == 'degrees') {
+    return 1
+  } (mode == 'turns') {
+    return 2
+  }
+  return 0
+}
+
+to _nezhaMotor_ParseWaitMode mode {
+  if (mode == 'no wait') {
+    return 0
+  } (mode == 'wait until done') {
+    return 1
+  }
+  return 1
+}
+
+to _nezhaMotor_RoundDiv10 value {
+  if (value >= 0) {return ((value + 5) / 10)}
+  return ((value - 5) / 10)
+}
+
+to _nezhaMotor_WaitForAngles port_num targets absolute_angle {
+  local 'port_count' (size targets)
+  local 'last_angles' (newList port_count)
+  local 'same_counts' (newList port_count)
+  for i port_count {
+    atPut i last_angles ''
+    atPut i same_counts 0
+  }
+  local 'all_done' false
+  repeatUntil all_done {
+    all_done = true
+    for i port_count {
+      if ((at i same_counts) < 10) {
+        local 'current_port' port_num
+        if (port_num == 255) {
+          current_port = (i - 1)
+        }
+        local 'current' 0
+        if absolute_angle {
+          current = (_nezhaMotor_RoundDiv10 ('[elfreaks:MotorGetAbsoluteAngleDeciDeg]' current_port))
+        } else {
+          current = (_nezhaMotor_RoundDiv10 ('[elfreaks:MotorGetRelativeAngleDeciDeg]' current_port))
+        }
+        if ((absoluteValue (current - (at i targets))) <= 1) {
+          atPut i same_counts 10
+        } else {
+          if (current == (at i last_angles)) {
+            atPut i same_counts ((at i same_counts) + 1)
+          } else {
+            atPut i same_counts 0
+          }
+          if ((at i same_counts) < 10) {
+            all_done = false
+          }
+        }
+        atPut i last_angles current
+      }
+    }
+    if (not all_done) {
+      waitMillis 10
+    }
+  }
+}
+
+to nezhaMotor_GetAbsoluteAngle port {
+  return (_nezhaMotor_RoundDiv10 ('[elfreaks:MotorGetAbsoluteAngleDeciDeg]' (_nezhaMotor_ParsePortEx port)))
+}
+
+to nezhaMotor_GetRelativeAngle port {
+  return (_nezhaMotor_RoundDiv10 ('[elfreaks:MotorGetRelativeAngleDeciDeg]' (_nezhaMotor_ParsePortEx port)))
+}
+
+to nezhaMotor_GetSpeed port {
+  return ('[elfreaks:MotorGetSpeed]' (_nezhaMotor_ParsePortEx port))
+}
+
+to nezhaMotor_MoveAbsolute port speed turn_dir_ex value wait_mode {
+  if (isType turn_dir_ex 'number') {
+    local 'oldValue' speed
+    speed = turn_dir_ex
+    turn_dir_ex = value
+    value = oldValue
+  }
+  local 'wait' (_nezhaMotor_ParseWaitMode wait_mode)
+  local 'port_num' (_nezhaMotor_ParsePortEx port)
+  '[elfreaks:MotorMoveAbsolute]' port_num value speed (_nezhaMotor_ParseTurnDirectionEx turn_dir_ex)
+  if (wait == 1) {
+    local 'port_count' 1
+    if (port_num == 255) {
+      port_count = 4
+    }
+    local 'targets' (newList port_count)
+    for i port_count {
+      atPut i targets value
+    }
+    _nezhaMotor_WaitForAngles port_num targets true
+  }
+}
+
+to nezhaMotor_MoveRelative port speed turn_dir value turn_mode wait_mode {
+  if (isType turn_dir 'string') {if (or (or (turn_dir == 'seconds') (turn_dir == 'degrees')) (turn_dir == 'turns')) {
+    local 'oldValue' speed
+    local 'oldMode' turn_dir
+    speed = value
+    turn_dir = turn_mode
+    value = oldValue
+    turn_mode = oldMode
+  }}
+  local 'wait' (_nezhaMotor_ParseWaitMode wait_mode)
+  local 'port_num' (_nezhaMotor_ParsePortEx port)
+  local 'turn_mode_num' (_nezhaMotor_ParseTurnMode turn_mode)
+  if (turn_mode_num == 2) {
+    turn_mode_num = 1
+    value = (value * 360)
+  }
+  local 'port_count' 1
+  if (port_num == 255) {
+    port_count = 4
+  }
+  local 'targets' (newList port_count)
+  if (and (wait == 1) (turn_mode_num != 0)) {
+    for i port_count {
+      local 'current_port' port_num
+      if (port_num == 255) {
+        current_port = (i - 1)
+      }
+      local 'current' (_nezhaMotor_RoundDiv10 ('[elfreaks:MotorGetRelativeAngleDeciDeg]' current_port))
+      atPut i targets (value + current)
+    }
+  }
+  '[elfreaks:MotorMoveRelative]' port_num value turn_mode_num speed (_nezhaMotor_ParseTurnDirectionEx turn_dir)
+  if (wait == 1) {
+    if (turn_mode_num == 0) {
+      waitMillis 100
+      local 'all_stopped' false
+      repeatUntil all_stopped {
+        all_stopped = true
+        for i port_count {
+          local 'current_port' port_num
+          if (port_num == 255) {
+            current_port = (i - 1)
+          }
+          if (('[elfreaks:MotorGetSpeed]' current_port) != 0) {
+            all_stopped = false
+          }
+        }
+        if (not all_stopped) {
+          waitMillis 10
+        }
+      }
+    } else {
+      _nezhaMotor_WaitForAngles port_num targets false
+    }
+  }
+}
+
+to nezhaMotor_Reset port {
+  local 'count' 0
+  local 'port_num' (_nezhaMotor_ParsePortEx port)
+  '[elfreaks:MotorReset]' port_num
+  local 'port_count' 1
+  if (port_num == 255) {
+    port_count = 4
+  }
+  local 'reset_done' false
+  repeatUntil (or reset_done (count >= 200)) {
+    reset_done = true
+    for i port_count {
+      local 'current_port' port_num
+      if (port_num == 255) {
+        current_port = (i - 1)
+      }
+      if ((absoluteValue (_nezhaMotor_RoundDiv10 ('[elfreaks:MotorGetRelativeAngleDeciDeg]' current_port))) > 1) {
+        reset_done = false
+      }
+    }
+    if (not reset_done) {
+      waitMillis 10
+      count = (count + 1)
+    }
+  }
+  waitMillis 300
+}
+
+to nezhaMotor_RobotDriveStraight speed dir accel value mode wait_mode {
+  if (isType speed 'string') {
+    local 'oldDir' speed
+    local 'oldValue' dir
+    local 'oldMode' accel
+    speed = value
+    dir = oldDir
+    accel = mode
+    value = oldValue
+    mode = oldMode
+  }
+  local 'wait' (_nezhaMotor_ParseWaitMode wait_mode)
+  local 'drive_mode_num' (_nezhaMotor_ParseDriveMode mode)
+  if (drive_mode_num == 2) {
+    drive_mode_num = 1
+    value = (value * 10)
+  }
+  local 'task_id' ('[elfreaks:RobotDriveStraight]' (_nezhaMotor_ParseDriveDirection dir) drive_mode_num (_nezhaMotor_ParseAccelLevel accel) speed value)
+  if (wait == 1) {
+    repeatUntil (('[elfreaks:RobotIsIdle]' task_id) == 1) {
+      waitMillis 10
+    }
+  }
+}
+
+to nezhaMotor_RobotMove left_speed right_speed {
+  '[elfreaks:RobotMove]' left_speed right_speed
+}
+
+to nezhaMotor_RobotSetMotors left right {
+  '[elfreaks:RobotSetMotors]' (_nezhaMotor_ParsePortEx left) (_nezhaMotor_ParsePortEx right)
+}
+
+to nezhaMotor_RobotSetWheelDiameter diameter {
+  '[elfreaks:RobotSetWheelDiameter]' diameter
+}
+
+to nezhaMotor_RobotStop {
+  '[elfreaks:RobotStop]'
+}
+
+to nezhaMotor_RobotTurnTo speed accel angle wait_mode {
+  if (isType accel 'number') {
+    local 'oldAngle' speed
+    speed = accel
+    accel = angle
+    angle = oldAngle
+  }
+  local 'wait' (_nezhaMotor_ParseWaitMode wait_mode)
+  local 'task_id' ('[elfreaks:RobotTurnTo]' (_nezhaMotor_ParseAccelLevel accel) speed angle)
+  if (wait == 1) {
+    repeatUntil (('[elfreaks:RobotIsIdle]' task_id) == 1) {
+      waitMillis 10
+    }
+  }
+}
+
+to nezhaMotor_Start port speed turn_dir {
+  '[elfreaks:MotorStart]' (_nezhaMotor_ParsePortEx port) speed (_nezhaMotor_ParseTurnDirectionEx turn_dir)
+}
+
+to nezhaMotor_Stop port {
+  '[elfreaks:MotorStop]' (_nezhaMotor_ParsePortEx port)
+}
+

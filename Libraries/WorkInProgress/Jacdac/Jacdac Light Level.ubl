@@ -1,0 +1,15 @@
+module 'Jacdac Light Level' Input
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+tags jacdac elecfreaks light sensor
+description 'The Jacdac light sensor module (for example ELECFREAKS EF16005). Reports the light level from 0 (dark) to 100 (bright). Number 1 is the first light sensor plugged in.'
+
+  spec 'r' 'jacdac_lightLevel' 'Jacdac light level _ (0-100)' 'num' 1
+
+to jacdac_lightLevel n {
+  comment 'Light level service 0x17dc9a1c, reading register 0x101, a fraction (u0.16).'
+  local 'raw' ('_jd_reading' ('_jd_role' 400333340 n true))
+  if (raw == false) {return 0}
+  return (((raw * 100) + 32767) / 65535)
+}

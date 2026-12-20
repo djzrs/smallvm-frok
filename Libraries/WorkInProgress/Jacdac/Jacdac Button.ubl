@@ -1,0 +1,19 @@
+module 'Jacdac Button' Input
+author 'Sam McHardy'
+version 0 2
+depends Jacdac
+tags jacdac elecfreaks button
+description 'The Jacdac button module (for example ELECFREAKS EF16002). Number 1 is the first button plugged in, 2 the second.
+
+"is pressed" is true while the button is held down. Put it in a "when" hat to run a script each time the button is pressed.'
+
+  spec 'r' 'jacdac_buttonIsPressed' 'Jacdac button _ is pressed' 'num' 1
+
+to jacdac_buttonIsPressed n {
+  comment 'Button service 0x1473a263. Down and hold events set this and up clears it. A held button sends hold every 500 ms, so if none has come for 1.2 s the up event was lost and the button has been released.'
+  local 'role' ('_jd_role' 343122531 n false)
+  if (and (at 13 role) (((millisOp) - (at 8 role)) > 1200)) {
+    atPut 13 role false
+  }
+  return (at 13 role)
+}

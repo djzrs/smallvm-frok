@@ -1,0 +1,10 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+
+  spec 'r' 'fx_sum' 'fx sum _ _ _' 'num num num' 1 2 3
+
+to fx_sum a b c {
+  return ((a * b) + (b * c) + c)
+}

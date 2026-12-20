@@ -1,0 +1,282 @@
+module ShieldBit Output
+author 'Joan Guillén, Miroslav Klimoš'
+version 2 1
+depends Color Tone
+tags keyestudio 'micro:bit' 'shield:bit' yahboom 'super:bit' dfrobot 'micro:driver' kittenbot 'robot:bit'
+choices sb_motorTypes 'sb;all_motors' 'sb;servomotors' 'sb;DC/Stepper_motors'
+choices sb_boardTypes ShieldBit SuperBit RobotBit MicroDriver
+choices sb_stepperSteps turns degrees
+choices sb_motorDirections clockwise 'counter-clockwise'
+description 'Provides custom blocks for the microbit motor driver boards based on pca9685:
+- shield:bit 
+- Yahboom super:bit (https://www.yahboom.store/products/super-bit) 
+- DFrobot micro:driver (https://www.dfrobot.com/product-1738.html)
+- Kittenbot robot:bit (https://www.kittenbot.cc/products/robotbit-robotics-expansion-board-for-micro-bit)
+supports 4 DC motors, 2 stepper motors, 8 servos and 4 NeoPixel LEDs.
+based on original Shield:bit
+Stepper motors not tested yet
+'
+variables _sb_neoPixels _sb_pca9685_st_steps _sb_neopixel_pin _sb_usecsPerCycle _sb_centerPulseLength _servopins _motorpins
+
+  spec ' ' 'sb_LEDs_off' 'sb LEDs off'
+  spec ' ' 'sb_set_LEDs_to_color' 'sb set all LEDs to _' 'color'
+  spec ' ' 'sb_set_LED_to_color' 'sb set LED _ (1-4) to _' 'num color' 1
+  space
+  spec ' ' 'sb_set_board' 'sb set board _' 'menu.sb_boardTypes' 'ShieldBit'
+  space
+  spec ' ' 'sb_stop_motors' 'sb stop _' 'menu.sb_motorTypes' 'sb;all_motors'
+  space
+  spec ' ' 'sb_turn_180_servo' 'sb turn 180 servo S- _ (1-8) to angle _' 'num num' 1 90
+  spec ' ' 'sb_360_servo_speed' 'sb turn 360 servo S- _ (1-8) _ at _ %' 'num menu.sb_motorDirections num' 1 'clockwise' 50
+  space
+  spec ' ' 'sb_turn_DC_motor' 'sb turn DC M- _ (1-4) motor _ at _ %' 'num menu.sb_motorDirections num' 1 'clockwise' 50
+  spec ' ' 'sb_turn_stepper_motor' 'sb turn Stepper- _ (1-2) motor _ for _ _' 'num menu.sb_motorDirections num menu.sb_stepperSteps' 1 'clockwise' 1 'turns'
+  space
+  spec ' ' 'sb_set_PWM' 'sb set PWM pin _ (1-8) to _ %' 'num num' 1 100
+  space
+  spec ' ' '_sb_neoPixels_init' '_sb_neoPixels_init'
+  spec ' ' '_sb_neoPixels_update' '_sb_neoPixels_update'
+  space
+  spec ' ' '_sb_pca9685_init' '_sb_pca9685_init'
+  spec ' ' '_sb_pca9685_pwm' '_sb_pca9685_pwm pin _ from _ to _' 'num num num' 1 0 0
+  spec 'r' '_sb_compMicrosecsPerCycle' '_sb_compMicrosecsPerCycle _ _' 'num num' 1 15
+  spec ' ' '_sb_set_centerPulseLength' '_sb_set_centerPulseLength _' 'num' 1500
+  spec ' ' 'sb_set_audio_output' 'sb send audio to shield _' 'bool' true
+
+to _sb_compMicrosecsPerCycle servo measurePin {
+  comment 'Default MicrosecsPerCycle value is 20000. Some boards can have slightly different clock.
+This block can calculate the real value. The output value than can be used to update _sb_usecsPerCycle value.
+To run this block you have to connect control pin of servo to input measurePin'
+  sb_turn_180_servo 1 0
+  measurePin = ('[data:convertType]' measurePin 'number')
+  waitUntil (digitalReadOp measurePin)
+  waitUntil (not (digitalReadOp measurePin))
+  local 'startMicroSecs' (microsOp)
+  for i 20 {
+    waitUntil (digitalReadOp measurePin)
+    waitUntil (not (digitalReadOp measurePin))
+  }
+  return ((microsSince startMicroSecs) / i)
+}
+
+to _sb_neoPixels_init {
+  comment 'Create NeoPixel list, if necessary.'
+  if (_sb_neoPixels == 0) {
+    _sb_neoPixels = (newList 4)
+  }
+}
+
+to _sb_neoPixels_update {
+  comment 'Always set the NeoPixel pin.'
+  '[display:neoPixelSetPin]' _sb_neopixel_pin (booleanConstant false)
+  '[display:neoPixelSend]' _sb_neoPixels
+  waitMicros 300
+}
+
+to _sb_pca9685_init {
+  comment 'Return if already initialized.'
+  if (_sb_pca9685_st_steps == 0) {
+    _sb_pca9685_st_steps = 512
+    _sb_usecsPerCycle = 20000
+    _sb_centerPulseLength = 1500
+    i2cSet (hexToInt '40') 0 128
+    waitMillis 100
+    i2cSet (hexToInt '40') 0 16
+    local '_sb_pca9685_prescale' 129
+    i2cSet (hexToInt '40') (hexToInt 'FE') _sb_pca9685_prescale
+    i2cSet (hexToInt '40') 0 0
+    waitMillis 100
+    i2cSet (hexToInt '40') 0 160
+    _sb_centerPulseLength 1500
+    for i 16 {
+      _sb_pca9685_pwm (i - 1) 0 0
+    }
+  }
+  if (_sb_neopixel_pin == 0) {
+    sb_set_board 'SuperBit'
+  }
+}
+
+to _sb_pca9685_pwm pin in out {
+  '[sensors:i2cWrite]' 64 ('[data:makeList]' (6 + (4 * pin)) (in & 255) ((in >> 8) & 255) (out & 255) ((out >> 8) & 255))
+}
+
+to _sb_set_centerPulseLength microSecs {
+  comment 'Some continuous servos do not have 0 speed at pulse length 1500us. 
+This block allows to override default value '
+  _sb_centerPulseLength = microSecs
+}
+
+to sb_360_servo_speed s direction speed {
+  _sb_pca9685_init
+  if (and (1 <= s) (s <= 8)) {
+    speed = (maximum -150 (minimum 150 speed))
+  }
+  if (direction == 'counter-clockwise') {
+    speed = (0 - speed)
+  }
+  speed = ((((speed * 10) + _sb_centerPulseLength) * 4095) / _sb_usecsPerCycle)
+  sayIt s '' ''
+  _sb_pca9685_pwm (hexToInt (at s _servopins)) 0 speed
+}
+
+to sb_LEDs_off {
+  _sb_neoPixels_init
+  atPut 'all' _sb_neoPixels 0
+  _sb_neoPixels_update
+}
+
+to sb_set_LED_to_color i color {
+  _sb_neoPixels_init
+  atPut i _sb_neoPixels color
+  _sb_neoPixels_update
+}
+
+to sb_set_LEDs_to_color color {
+  _sb_neoPixels_init
+  atPut 'all' _sb_neoPixels color
+  _sb_neoPixels_update
+}
+
+to sb_set_PWM pin value {
+  _sb_pca9685_init
+  if (and (1 <= pin) (pin <= 16)) {
+    if (value < 0) {value = 0}
+    if (100 < value) {value = 100}
+    value = ((value * 4095) / 100)
+    _sb_pca9685_pwm (pin - 1) 0 value
+  }
+}
+
+to sb_set_audio_output useShield {
+  _tonePin = 0
+  if useShield {
+    if ((boardType) == 'ESP32') {_tonePin = 12}
+  } else {
+    if ((boardType) == 'ESP32') {_tonePin = 33}
+  }
+  _toneInitalized = (booleanConstant true)
+}
+
+to sb_set_board board {
+  comment 'Mapping pca9685 outputs for specific driver boards '
+  if (board == 'SuperBit') {
+    _servopins = '01234567-S'
+    _motorpins = '89ABCDEF-M'
+    _sb_neopixel_pin = 12
+  }
+  if (board == 'RobotBit') {
+    _motorpins = '01234567-S'
+    _servopins = '89ABCDEF-M'
+    _sb_neopixel_pin = 16
+  }
+  if (board == 'MicroDriver') {
+    _motorpins = '76543210-S'
+    _servopins = 'FEDCBA98-M'
+    _sb_neopixel_pin = -1
+  }
+  if (board == 'ShieldBit') {
+    _servopins = '89ABCDEF-S'
+    _motorpins = '01234567-M'
+    if ((boardType) == 'ESP32') {
+      _sb_neopixel_pin = 5
+    } else {
+      _sb_neopixel_pin = 16
+    }
+  }
+}
+
+to sb_stop_motors type {
+  _sb_pca9685_init
+  if (or (type == 'sb;DC/Stepper_motors') (type == 'sb;all_motors')) {
+    for i 8 {
+      _sb_pca9685_pwm (hexToInt (at i _motorpins)) 0 0
+    }
+  }
+  if (or (type == 'sb;servomotors') (type == 'sb;all_motors')) {
+    for i 8 {
+      _sb_pca9685_pwm (hexToInt (at i _servopins)) 0 0
+    }
+  }
+}
+
+to sb_turn_180_servo s angle {
+  _sb_pca9685_init
+  if (and (1 <= s) (s <= 8)) {
+    angle = (maximum -180 (minimum angle 180))
+    local 'usecs' (_sb_centerPulseLength - (10 * angle))
+    _sb_pca9685_pwm (hexToInt (at s _servopins)) 0 ((usecs * 4096) / _sb_usecsPerCycle)
+  }
+}
+
+to sb_turn_DC_motor m direction speed {
+  _sb_pca9685_init
+  if (and (1 <= m) (m <= 4)) {
+    speed = (maximum -100 (minimum 100 speed))
+    if (speed < 0) {
+      speed = (absoluteValue speed)
+      if (direction == 'counter-clockwise') {
+        direction = 'clockwise'
+      } else {
+        direction = 'counter-clockwise'
+      }
+    }
+    speed = ((speed * 4095) / 100)
+  }
+  if (direction == 'counter-clockwise') {
+    pin2 = (hexToInt (at (m * 2) _motorpins))
+    pin1 = (hexToInt (at ((m * 2) - 1) _motorpins))
+  } else {
+    local 'pin1' (hexToInt (at (m * 2) _motorpins))
+    local 'pin2' (hexToInt (at ((m * 2) - 1) _motorpins))
+  }
+  _sb_pca9685_pwm pin1 0 0
+  _sb_pca9685_pwm pin2 0 speed
+  sayIt pin1 pin2
+}
+
+to sb_turn_stepper_motor stp direction steps unit {
+  _sb_pca9685_init
+  if (steps < 0) {
+    steps = 0
+  }
+  steps = (steps * ((1000 * _sb_pca9685_st_steps) / 50))
+  if (unit == 'degrees') {
+    steps = (steps / 360)
+  }
+  if (stp == 1) {
+    if (direction == 'counter-clockwise') {
+      _sb_pca9685_pwm 9 0 1023
+      _sb_pca9685_pwm 8 1024 2047
+      _sb_pca9685_pwm 11 2048 3071
+      _sb_pca9685_pwm 10 3072 4095
+    } else {
+      _sb_pca9685_pwm 10 0 1023
+      _sb_pca9685_pwm 11 1024 2047
+      _sb_pca9685_pwm 8 2048 3071
+      _sb_pca9685_pwm 9 3072 4095
+    }
+    waitMillis steps
+    for i 4 {
+      _sb_pca9685_pwm (i + 7) 0 0
+    }
+  }
+  if (stp == 2) {
+    if (direction == 'counter-clockwise') {
+      _sb_pca9685_pwm 15 0 1023
+      _sb_pca9685_pwm 14 1024 2047
+      _sb_pca9685_pwm 13 2048 3071
+      _sb_pca9685_pwm 12 3072 4095
+    } else {
+      _sb_pca9685_pwm 12 0 1023
+      _sb_pca9685_pwm 13 1024 2047
+      _sb_pca9685_pwm 14 2048 3071
+      _sb_pca9685_pwm 15 3072 4095
+    }
+    waitMillis steps
+    for i 4 {
+      _sb_pca9685_pwm (i + 11) 0 0
+    }
+  }
+}
+

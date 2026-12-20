@@ -1,0 +1,262 @@
+module 'Jacdac LED' Output
+author 'Sam McHardy'
+version 0 3
+implements NeoPixel
+depends Jacdac
+tags jacdac elecfreaks led ring neopixel rgb
+description 'The Jacdac LED ring module (for example ELECFREAKS EF16012, 8 RGB LEDs), with the same blocks as the NeoPixel library, so NeoPixel projects run unchanged on the ring. Importing it replaces the NeoPixel library, so a project cannot use a wired NeoPixel strip and the ring together.
+
+"attach" sets the number of LEDs, and its pin number picks the ring: 1 is the first ring plugged in, 2 the second. Any other number, such as a pin from a wired NeoPixel project, means the first ring. Without "attach", the first ring and its own LED count are used. Colours are dimmed with the same curve as the NeoPixel primitive (maximum 40 of 255), so a project looks the same on the ring as on a NeoPixel strip. "set Jacdac LED max brightness" changes the maximum, like "set NeoPixel max brightness".
+
+Based on the NeoPixel library 1.16 by MicroBlocks.'
+variables _np_pixels _np_pin _np_hasWhite _jdled_max _jdled_device _jdled_sent _jdled_sentTime
+
+  spec ' ' 'neoPixelAttach' 'attach _ LED NeoPixel strip to pin _ : has white _' 'num auto bool' 10 '' false
+  spec ' ' 'setNeoPixelColors10' 'set NeoPixels _ _ _ _ _ _ _ _ _ _' 'color color color color color color color color color color'
+  spec ' ' 'setNeoPixelColors25' 'set NeoPixels #BR# _ _ _ _ _ #BR# _ _ _ _ _ #BR# _ _ _ _ _ #BR# _ _ _ _ _ #BR# _ _ _ _ _' 'color color color color color color color color color color color color color color color color color color color color color color color color color'
+  spec ' ' 'clearNeoPixels' 'clear NeoPixels'
+  spec ' ' 'neoPixelSetAllToColor' 'set all NeoPixels color _' 'color'
+  spec ' ' 'setNeoPixelColor' 'set NeoPixel _ color _' 'num color' 1
+  space
+  spec 'r' 'neoPixel_colorSwatch' '_' 'color'
+  spec 'r' 'colorFromRGB' 'color r _ g _ b _ (0-255)' 'num num num' 0 100 100
+  spec 'r' 'randomColor' 'random color'
+  space
+  spec ' ' 'rotateNeoPixelsBy' 'rotate NeoPixels by _' 'auto' 1
+  space
+  spec ' ' 'NeoPixel_brighten' 'brighten NeoPixel _ by _' 'num num' 1 10
+  spec ' ' 'NeoPixel_brighten_all' 'brighten all NeoPixels by _' 'num' 10
+  spec ' ' 'NeoPixel_shift_color' 'shift NeoPixel _ color by _' 'num num' 1 10
+  spec ' ' 'NeoPixel_shift_all_colors' 'shift all NeoPixel colors by _' 'num' 10
+  space
+  spec ' ' '_NeoPixel_ensureInitialized' '_NeoPixel_ensureInitialized'
+  spec ' ' '_NeoPixel_increaseRGB' '_NeoPixel_increaseRGB of _ by _' 'num num' 1 10
+  spec ' ' '_NeoPixel_rotate' '_NeoPixel_rotate_left _' 'bool' true
+  spec ' ' '_NeoPixel_update' '_NeoPixel_update'
+  spec ' ' '_NeoPixel_shift_hue' '_NeoPixel_shift_hue of _ by _' 'auto auto' '10' '10'
+  space
+  spec ' ' 'jacdac_ledMaxBrightness' 'set Jacdac LED max brightness _ (10-255)' 'num' 40
+  spec ' ' '_jdled_send' '_jdled_send _' 'num' 1
+  spec 'r' '_jdled_ring' '_jdled_ring'
+
+to NeoPixel_brighten i delta {
+  '_NeoPixel_increaseRGB' i delta
+  '_NeoPixel_update'
+}
+
+to NeoPixel_brighten_all delta {
+  for i (size _np_pixels) {
+    '_NeoPixel_increaseRGB' i delta
+  }
+  '_NeoPixel_update'
+}
+
+to NeoPixel_shift_all_colors delta {
+  for i (size _np_pixels) {
+    '_NeoPixel_shift_hue' i delta
+  }
+  '_NeoPixel_update'
+}
+
+to NeoPixel_shift_color i delta {
+  '_NeoPixel_shift_hue' i delta
+  '_NeoPixel_update'
+}
+
+to '_NeoPixel_ensureInitialized' {
+  if (_np_pixels == 0) {
+    comment 'The ring''s own LED count (num_pixels, register 0x182), or 8.'
+    local 'count' ('_jd_register' ('_jd_role' 369743088 ('_jdled_ring') false) 386)
+    if (or (count == false) (count < 1)) {
+      count = 8
+    }
+    neoPixelAttach count '' false
+  }
+}
+
+to '_NeoPixel_increaseRGB' i delta {
+  if (or (i < 1) (i > (size _np_pixels))) {return}
+  local 'rgb' (at i _np_pixels)
+  if (rgb != 0) {
+    local 'h' ('[misc:hue]' rgb)
+    local 's' ('[misc:saturation]' rgb)
+    local 'v' (('[misc:brightness]' rgb) + delta)
+    v = (maximum 20 (minimum v 100))
+    atPut i _np_pixels ('[misc:hsvColor]' h s v)
+  }
+}
+
+to '_NeoPixel_rotate' left {
+  '_NeoPixel_ensureInitialized'
+  local 'length' (size _np_pixels)
+  if left {
+    local 'first' (at 1 _np_pixels)
+    for i (length - 1) {
+      atPut i _np_pixels (at (i + 1) _np_pixels)
+    }
+    atPut length _np_pixels first
+  } else {
+    local 'last' (at length _np_pixels)
+    for i (length - 1) {
+      atPut ((length - i) + 1) _np_pixels (at (length - i) _np_pixels)
+    }
+    atPut 1 _np_pixels last
+  }
+}
+
+to '_NeoPixel_shift_hue' i delta {
+  if (or (i < 1) (i > (size _np_pixels))) {return}
+  local 'rgb' (at i _np_pixels)
+  if (rgb != 0) {
+    local 'h' ((('[misc:hue]' rgb) + delta) % 360)
+    local 's' ('[misc:saturation]' rgb)
+    local 'v' ('[misc:brightness]' rgb)
+    atPut i _np_pixels ('[misc:hsvColor]' h s v)
+  }
+}
+
+to '_NeoPixel_update' {
+  comment 'Send the colours to the ring chosen by attach.'
+  '_jdled_send' ('_jdled_ring')
+}
+
+to clearNeoPixels {
+  '_NeoPixel_ensureInitialized'
+  atPut 'all' _np_pixels 0
+  '_NeoPixel_update'
+}
+
+to colorFromRGB r g b {
+  r = (maximum 0 (minimum r 255))
+  g = (maximum 0 (minimum g 255))
+  b = (maximum 0 (minimum b 255))
+  return (((r << 16) | (g << 8)) | b)
+}
+
+to neoPixelAttach number pinNumber optionalHasWhite {
+  comment 'The ring is on the Jacdac bus, so the pin number picks which ring (see _jdled_ring). RGBW is not supported by the LED service.'
+  _np_pin = pinNumber
+  _np_hasWhite = false
+  if (or (_np_pixels == 0) (number != (size _np_pixels))) {
+    _np_pixels = (newList number)
+  }
+  atPut 'all' _np_pixels 0
+}
+
+to neoPixelSetAllToColor color {
+  '_NeoPixel_ensureInitialized'
+  atPut 'all' _np_pixels color
+  '_NeoPixel_update'
+}
+
+to neoPixel_colorSwatch color {
+  return color
+}
+
+to randomColor {
+  local 'n1' (random 100 200)
+  local 'n2' (random 0 100)
+  if (1 == (random 1 3)) {
+    return ((n1 << 16) | (n2 << 8))
+  } (1 == (random 1 2)) {
+    return ((n2 << 16) | n1)
+  } else {
+    return ((n1 << 8) | n2)
+  }
+}
+
+to rotateNeoPixelsBy n {
+  '_NeoPixel_ensureInitialized'
+  local 'rotateLeft' (n < 0)
+  if (or ((boardType) == 'CircuitPlayground') ((boardType) == 'CircuitPlayground Bluefruit')) {
+    rotateLeft = (n > 0)
+  }
+  repeat (absoluteValue n) {
+    '_NeoPixel_rotate' rotateLeft
+  }
+  '_NeoPixel_update'
+}
+
+to setNeoPixelColor i color {
+  '_NeoPixel_ensureInitialized'
+  if (and (1 <= i) (i <= (size _np_pixels))) {
+    atPut i _np_pixels color
+    '_NeoPixel_update'
+  }
+}
+
+to setNeoPixelColors10 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 {
+  '_NeoPixel_ensureInitialized'
+  for i (minimum (size _np_pixels) (pushArgCount)) {
+    atPut i _np_pixels (getArg i)
+  }
+  '_NeoPixel_update'
+}
+
+to setNeoPixelColors25 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16 c17 c18 c19 c20 c21 c22 c23 c24 c25 {
+  '_NeoPixel_ensureInitialized'
+  for i (minimum (size _np_pixels) (pushArgCount)) {
+    atPut i _np_pixels (getArg i)
+  }
+  '_NeoPixel_update'
+}
+
+to '_jdled_ring' {
+  comment 'Which ring to drive: the one the pin number given to attach picks.'
+  return ('_jd_pick' _np_pin 369743088)
+}
+
+to '_jdled_send' n {
+  comment 'LED service 0x1609d4f0: brightness (register 0x01, 0-255) when the ring is new, then pixels (0x02, 3 bytes per LED: red, green, blue).'
+  local 'role' ('_jd_role' 369743088 n false)
+  if (_jdled_max == 0) {
+    _jdled_max = 40
+  }
+  if ((at 3 role) != _jdled_device) {
+    comment 'A new or restarted ring starts at its own default brightness. Set it to full, so the only dimming is the curve below.'
+    _jdled_device = (at 3 role)
+    '_jd_sendPackets' role ('_jd_packet' 8193 ('[data:makeList]' 255))
+    _jdled_sent = 0
+  }
+  if (and ('_jdled_unchanged') (((millisOp) - _jdled_sentTime) < 1000)) {
+    comment 'Same colours as the last frame: skip it, so a loop that sets the colours over and over leaves time for other tasks. Resend once a second in case a frame was lost.'
+    return 0
+  }
+  local 'pixels' ('[data:copyFromTo]' _np_pixels 1)
+  local 'bytes' ('[data:makeList]')
+  comment 'The NeoPixel primitive''s curve: value squared, scaled so 255 gives the maximum.'
+  for c pixels {
+    local 'v' ((c >> 16) & 255)
+    '[data:addLast]' (((v * v) * _jdled_max) >> 16) bytes
+    v = ((c >> 8) & 255)
+    '[data:addLast]' (((v * v) * _jdled_max) >> 16) bytes
+    v = (c & 255)
+    '[data:addLast]' (((v * v) * _jdled_max) >> 16) bytes
+  }
+  if ('_jd_sendPackets' role ('_jd_packet' 8194 bytes)) {
+    comment 'Only a frame that went out counts as sent, so a dropped one is tried again next time.'
+    _jdled_sent = pixels
+    _jdled_sentTime = (millisOp)
+  }
+}
+
+to jacdac_ledMaxBrightness max {
+  comment 'The brightest any colour gets (10-255), as "set NeoPixel max brightness" does for NeoPixels.'
+  _jdled_max = (maximum 10 (minimum max 255))
+  _jdled_sent = 0
+  '_NeoPixel_update'
+}
+
+to '_jdled_unchanged' {
+  comment 'True if the pixels are the same as in the last frame sent.'
+  if (or (_jdled_sent == 0) ((size _jdled_sent) != (size _np_pixels))) {
+    return false
+  }
+  for i (size _np_pixels) {
+    if ((at i _np_pixels) != (at i _jdled_sent)) {
+      return false
+    }
+  }
+  return true
+}
+

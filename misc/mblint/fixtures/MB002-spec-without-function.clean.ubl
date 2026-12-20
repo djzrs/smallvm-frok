@@ -1,0 +1,15 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+
+  spec ' ' 'fx_go' 'fx go'
+  spec ' ' 'fx_stop' 'fx stop'
+
+to fx_go {
+  sayIt 'go'
+}
+
+to fx_stop {
+  sayIt 'stop'
+}

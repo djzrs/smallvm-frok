@@ -1,0 +1,15 @@
+module 'Jacdac UV Index' Input
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+tags jacdac elecfreaks uv ultraviolet sun sensor
+description 'The Jacdac UV index sensor (for example the ELECFREAKS UV sensor). Reports the UV index times 10, so 35 means a UV index of 3.5 (11 and over is extreme). Number 1 is the first sensor plugged in.'
+
+  spec 'r' 'jacdac_uvIndex' 'Jacdac UV index x10 _' 'num' 1
+
+to jacdac_uvIndex n {
+  comment 'UV index service 0x1f6e0d90, reading register 0x101: u16.16. Times 10 and rounded (6553 is 65536 / 10).'
+  local 'raw' ('_jd_reading' ('_jd_role' 527306128 n true))
+  if (raw == false) {return 0}
+  return ((raw + 3276) / 6553)
+}

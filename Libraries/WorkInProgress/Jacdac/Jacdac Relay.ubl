@@ -1,0 +1,15 @@
+module 'Jacdac Relay' Output
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+tags jacdac 'forward-education' relay switch pump
+description 'The Jacdac relay (for example on the Forward Education breakout board with relay and pump, or the FIFA Foundation breakout). Number 1 is the first relay plugged in. The relay is set again if its module restarts.'
+
+  spec ' ' 'jacdac_setRelay' 'Jacdac set relay _ on _' 'num bool' 1 true
+
+to jacdac_setRelay n on {
+  comment 'Relay service 0x183fe656, active register 0x01 (bool).'
+  local 'v' 0
+  if (on == true) {v = 1}
+  '_jd_sendPackets' ('_jd_role' 406840918 n false) ('_jd_packet' 8193 ('[data:makeList]' v))
+}

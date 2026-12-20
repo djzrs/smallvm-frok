@@ -1,0 +1,29 @@
+module 'Jacdac Distance' Input
+author 'Sam McHardy'
+version 0 2
+implements 'Distance (HC-SR04)'
+depends Jacdac
+tags jacdac 'forward-education' distance sonar ultrasound sensor
+description 'The Jacdac distance sensor (for example the Forward Education sonar sensor), with the same blocks as the Distance (HC-SR04) library, so distance projects run unchanged. Importing it replaces the Distance (HC-SR04) library.
+
+The trigger pin number picks the sensor: 1 is the first distance sensor plugged in, 2 the second. Any other number, such as the pins from a wired HC-SR04 project, means the first one. Like the HC-SR04 library it reports 400 cm when there is no reading.'
+
+  spec 'r' 'distance (cm)' 'distance (cm) trigger _ echo _' 'num num' 2 4
+  spec 'r' 'sr04_distanceOnePin' 'distance (cm) pin _' 'num' 0
+  spec 'r' '_sr04_getEchoData' '_getEchoData _ echo _' 'auto auto' 0 1
+
+to '_sr04_getEchoData' trig echo {
+  comment 'Not used: the Jacdac module measures the echo itself.'
+  return ('[data:makeList]')
+}
+
+to 'distance (cm)' trig echo {
+  comment 'Distance service 0x141a6b8a, reading register 0x101: metres (u16.16), here rounded to cm.'
+  local 'raw' ('_jd_reading' ('_jd_role' 337275786 ('_jd_pick' trig 337275786) true))
+  if (raw == false) {return 400}
+  return (((raw * 100) + 32768) / 65536)
+}
+
+to sr04_distanceOnePin pin {
+  return ('distance (cm)' pin pin)
+}

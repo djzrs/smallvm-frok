@@ -1,0 +1,25 @@
+module 'Fixture Input' Input
+author test
+version 1 0
+choices fxButton C D
+description 'button
+WIKI:
+https://example.com/button
+
+joystick
+WIKI:
+https://example.com/joystick/
+
+crash sensor
+WIKI:
+https://example.com/crash
+'
+
+variables _fx_pressed
+
+  spec 'r' 'fx_pressed' 'button _ is pressed' 'menu.fxButton' 'C'
+
+to fx_pressed button {
+  _fx_pressed = (button == 'C')
+  return _fx_pressed
+}

@@ -1,0 +1,16 @@
+module 'Jacdac Magnetic Field' Input
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+tags jacdac elecfreaks magnet hall sensor
+description 'The Jacdac magnetic field level module (for example the ELECFREAKS magnet or hall sensor). Reports the field strength from -100 to 100: about 0 with no magnet, positive for one pole and negative for the other. Number 1 is the first sensor plugged in.'
+
+  spec 'r' 'jacdac_magneticField' 'Jacdac magnetic field _ (-100 to 100)' 'num' 1
+
+to jacdac_magneticField n {
+  comment 'Magnetic field level service 0x12fe180f, reading register 0x101: a signed fraction (i1.15). The core library decodes 2-byte values unsigned, so values over 32767 are negative.'
+  local 'raw' ('_jd_reading' ('_jd_role' 318642191 n true))
+  if (raw == false) {return 0}
+  if (raw > 32767) {raw = (raw - 65536)}
+  return ((raw * 100) / 32768)
+}

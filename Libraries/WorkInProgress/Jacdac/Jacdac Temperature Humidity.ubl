@@ -1,0 +1,57 @@
+module 'Jacdac Temperature Humidity' Input
+author 'Sam McHardy'
+version 0 2
+implements 'Temperature Humidity (DHT11, DHT22)'
+depends Jacdac
+tags jacdac elecfreaks temperature humidity sensor
+description 'The Jacdac temperature and humidity module (for example ELECFREAKS EF16004), which has a temperature service and a humidity service. Reports whole degrees Celsius and percent relative humidity. Number 1 is the first sensor plugged in.
+
+It also has the blocks of the Temperature Humidity (DHT11, DHT22) library, so DHT projects run unchanged; importing it replaces that library. The DHT11 and DHT22 blocks read the same module, and the pin number picks the sensor: 1 is the first one plugged in, 2 the second, and any other number, such as a pin from a wired DHT project, means the first.'
+
+  spec 'r' 'jacdac_temperature' 'Jacdac temperature _ (°C)' 'num' 1
+  spec 'r' 'jacdac_humidity' 'Jacdac humidity _ (%)' 'num' 1
+  space
+  spec 'r' 'temperature_DHT11' 'temperature (Celsius) DHT11 pin _' 'auto' 4
+  spec 'r' 'humidity_DHT11' 'humidity DHT11 pin _' 'auto' 4
+  spec 'r' 'temperature_DHT22' 'temperature (Celsius) DHT22 pin _' 'auto' 4
+  spec 'r' 'humidity_DHT22' 'humidity DHT22 pin _' 'auto' 4
+  space
+  spec 'r' '_jacdac_round1024' '_jacdac_round1024 _' 'num' 0
+
+to '_jacdac_round1024' raw {
+  comment 'Round a number with 10 fraction bits (x.10 format) to the nearest whole number.'
+  if (raw < 0) {
+    return (0 - (((0 - raw) + 512) / 1024))
+  }
+  return ((raw + 512) / 1024)
+}
+
+to jacdac_humidity n {
+  comment 'Humidity service 0x16c810b8, reading register 0x101 (u22.10, %RH).'
+  local 'raw' ('_jd_reading' ('_jd_role' 382210232 n true))
+  if (raw == false) {return 0}
+  return ('_jacdac_round1024' raw)
+}
+
+to jacdac_temperature n {
+  comment 'Temperature service 0x1421bac7, reading register 0x101 (i22.10, °C).'
+  local 'raw' ('_jd_reading' ('_jd_role' 337754823 n true))
+  if (raw == false) {return 0}
+  return ('_jacdac_round1024' raw)
+}
+
+to temperature_DHT11 pin {
+  return (jacdac_temperature ('_jd_pick' pin 337754823))
+}
+
+to humidity_DHT11 pin {
+  return (jacdac_humidity ('_jd_pick' pin 382210232))
+}
+
+to temperature_DHT22 pin {
+  return (jacdac_temperature ('_jd_pick' pin 337754823))
+}
+
+to humidity_DHT22 pin {
+  return (jacdac_humidity ('_jd_pick' pin 382210232))
+}

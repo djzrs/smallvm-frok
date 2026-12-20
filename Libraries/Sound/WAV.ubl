@@ -1,0 +1,314 @@
+module WAV Output
+author 'José García Yeste and MicroBlocks'
+version 1 5
+description 'Play PCM WAV files (mono or stereo, 8 or 16 bits, up to 48000 Hz).
+Automatic output on Citilab ED1, STEAMakers AI, ESP32 STEAMakers, micro:STEAMakers and generic ESP32 / ESP32-S2.
+Use explicit GPIO or I2S blocks on other boards or with external amplifiers.
+GPIO uses hardware DAC when available, otherwise PWM (maximum output rate 24000 Hz).
+I2S uses the native WAV sample rate (10000 to 48000 Hz).
+Requires a board with a file system such as an ESP32.
+'
+
+  spec ' ' 'playWAVFile' 'play WAV file _' 'auto' 'filename'
+  advanced
+  spec ' ' 'playWAVFileGPIO' 'play WAV file _ on GPIO _' 'auto num' 'filename' 25
+  spec ' ' 'playWAVFileI2S' 'play WAV file _ on I2S data _ BCLK _ LRCLK _' 'auto num num num' 'filename' 7 15 16
+  space
+  spec ' ' '_wavPlay' '_wavPlay _ I2S _ dataPin _ bitClock _ wordClock _' 'auto bool num num num' 'filename' false 25 15 16
+  spec 'r' '_wavHeader' '_wavHeader _' 'auto' 'filename'
+  spec 'r' '_wavReadChunks' '_wavReadChunks _ remaining _' 'auto num' 'filename' 0
+  spec ' ' '_wavSkip' '_wavSkip _ bytes _' 'auto num' 'filename' 0
+  spec 'r' '_wavFormat' '_wavFormat _ I2S _' 'auto bool' 'filename' false
+  spec 'r' '_wavChunkID' '_wavChunkID _' 'auto' 'filename'
+  spec 'r' '_wavReadValue' '_wavReadValue _ offset _ bytes _' 'auto num num' 'a ByteArray' 1 4
+  spec ' ' '_wavFail' '_wavFail _ message _' 'auto auto' 'filename' ''
+  spec 'r' '_wavStream' '_wavStream _ format _' 'auto auto' 'filename' 'aList'
+  spec 'r' '_wavPlayBuffer' '_wavPlayBuffer _ byteCount _ frameBytes _ is16Bit _ decimate _ phase _' 'auto num num bool num num' 'a ByteArray' 0 1 false 1 0
+  spec 'r' '_wavWriteSamples' '_wavWriteSamples _' 'auto' 'aList'
+  spec 'r' '_wavFinishPlayback' '_wavFinishPlayback _ I2S _' 'num bool' 16000 false
+
+to _wavChunkID filename {
+  comment 'Read the next four bytes to identify the WAV chunk type.'
+  return ('[data:join]' '' ('[file:readBytes]' 4 filename))
+}
+
+to _wavFail filename msg {
+  if (filename != '') {'[file:close]' filename}
+  sayIt msg
+  halt
+}
+
+to _wavFinishPlayback rate useI2S {
+  comment 'Send a short silence tail, then allow queued audio to finish.'
+  local 'silence' (newList 128)
+  '[data:delete]' 'all' silence
+  repeat 128 {
+    '[data:addLast]' 0 silence
+  }
+  if (not (_wavWriteSamples silence)) {
+    return false
+  }
+  if useI2S {
+    waitMillis ((2048000 / rate) + 5)
+  } else {
+    waitMillis ((1024000 / rate) + 5)
+  }
+  return true
+}
+
+to _wavFormat filename useI2S {
+  comment 'Return [output rate, data bytes, frame bytes, is16Bit, decimation factor].'
+  local 'chunks' (_wavHeader filename)
+  local 'header' (at 1 chunks)
+  local 'channels' (_wavReadValue header 3 2)
+  local 'bits' (_wavReadValue header 15 2)
+  local 'rate' (_wavReadValue header 5 4)
+  if ((_wavReadValue header 1 2) != 1) {
+    _wavFail filename 'Can only play uncompressed PCM WAV files'
+  }
+  if (or (channels < 1) (channels > 2)) {
+    _wavFail filename 'Can only play mono or stereo WAV files'
+  }
+  if (and (bits != 8) (bits != 16)) {
+    _wavFail filename 'WAV file must be 8 or 16 bits per sample'
+  }
+  if (or (rate < 1000) (rate > 48000)) {
+    _wavFail filename 'Sampling rate must be 1000 to 48000'
+  }
+  if (and useI2S (rate < 10000)) {
+    _wavFail filename 'I2S needs a WAV sample rate of at least 10000 Hz'
+  }
+  local 'frameBytes' (channels * (bits / 8))
+  local 'dataBytes' (at 2 chunks)
+  if (or (dataBytes < 0) ((dataBytes % frameBytes) != 0)) {
+    _wavFail filename 'Invalid WAV data size'
+  }
+  local 'decimate' 1
+  if (and (not useI2S) (rate > 24000)) {
+    decimate = 2
+  }
+  return ('[data:makeList]' (rate / decimate) dataBytes frameBytes (bits == 16) decimate)
+}
+
+to _wavHeader filename {
+  comment 'Open and validate the WAV file header, then locate the format and audio data chunks.'
+  local 'fileSize' ('[file:fileSize]' filename)
+  if (fileSize < 44) {
+    _wavFail '' 'Missing or incomplete WAV file'
+  }
+  '[file:open]' filename
+  if ((_wavChunkID filename) != 'RIFF') {
+    _wavFail filename 'Bad WAV file'
+  }
+  local 'riffSize' (_wavReadValue ('[file:readBytes]' 4 filename) 1 4)
+  if (or (riffSize < 36) (riffSize > (fileSize - 8))) {
+    _wavFail filename 'Invalid WAV RIFF size'
+  }
+  if ((_wavChunkID filename) != 'WAVE') {
+    _wavFail filename 'Bad WAV file'
+  }
+  return (_wavReadChunks filename (riffSize - 4))
+}
+
+to _wavPlay filename useI2S pin bitClockPin wordClockPin {
+  comment 'Initialize, stream and finalize WAV playback.'
+  local 'fmt' (_wavFormat filename useI2S)
+  local 'rate' (at 1 fmt)
+  comment 'Exclusive audio output.'
+  '[sound:gpioOutputEnd]'
+  '[sound:i2sEnd]'
+  if useI2S {
+    '[sound:i2sBeginOutput]' rate pin bitClockPin wordClockPin
+  } else {
+    '[sound:gpioOutputBegin]' rate pin
+  }
+  local 'error' (_wavStream filename fmt)
+  if (error == '') {
+    if (not (_wavFinishPlayback rate useI2S)) {error = 'Audio output not responding'}
+  }
+  if useI2S {
+    '[sound:i2sEnd]'
+  } else {
+    '[sound:gpioOutputEnd]'
+  }
+  if (error != '') {
+    _wavFail filename error
+  }
+  '[file:close]' filename
+}
+
+to _wavPlayBuffer data byteCount frameBytes is16Bit decimate phase {
+  comment 'Convert 8-bit or 16-bit PCM audio frames to signed
+16-bit samples, keeping the last channel in stereo files.
+Apply decimation when required, preserving its phase across
+buffers, and send samples to the selected audio output.'
+  local 'samples' (newList 512)
+  '[data:delete]' 'all' samples
+  local 'i' frameBytes
+  repeatUntil (i > byteCount) {
+    if (phase == 0) {
+      local 'sample' 0
+      if is16Bit {
+        sample = ((at (i - 1) data) | ((at i data) << 8))
+        if (sample >= 32768) {
+          sample = (sample - 65536)
+        }
+      } else {
+        sample = (((at i data) - 128) * 256)
+      }
+      '[data:addLast]' sample samples
+    }
+    phase = ((phase + 1) % decimate)
+    i += frameBytes
+  }
+  if (not (_wavWriteSamples samples)) {
+    return -1
+  }
+  return phase
+}
+
+to _wavReadChunks filename remaining {
+  comment 'Find fmt then data within RIFF. Leave file at the first audio byte.'
+  local 'header' ''
+  repeatUntil (remaining < 8) {
+    local 'id' (_wavChunkID filename)
+    local 'chunkSize' (_wavReadValue ('[file:readBytes]' 4 filename) 1 4)
+    remaining += -8
+    if (or (chunkSize < 0) (chunkSize > remaining)) {
+      _wavFail filename 'Invalid WAV chunk size'
+    }
+    local 'padding' (chunkSize % 2)
+    local 'paddedSize' (chunkSize + padding)
+    if (paddedSize > remaining) {
+      _wavFail filename 'Missing WAV chunk padding'
+    }
+    if (id == 'data') {
+      if ((size header) == 0) {_wavFail filename 'WAV data before format chunk'}
+      return ('[data:makeList]' header chunkSize)
+    }
+    if (and (id == 'fmt ') ((size header) == 0)) {
+      if (chunkSize < 16) {_wavFail filename 'Invalid WAV format size'}
+      header = ('[file:readBytes]' 16 filename)
+      if ((size header) != 16) {
+        _wavFail filename 'Incomplete WAV format'
+      }
+      _wavSkip filename (paddedSize - 16)
+    } else {
+      _wavSkip filename paddedSize
+    }
+    remaining = (remaining - paddedSize)
+  }
+  _wavFail filename 'Missing WAV format or data chunk'
+}
+
+to _wavReadValue data offset count {
+  comment 'Read a little-endian unsigned field (within the VM integer range).'
+  if ((size data) < ((offset + count) - 1)) {
+    return -1
+  }
+  local 'value' 0
+  repeat count {
+    value = ((value << 8) | (at ((offset + count) - 1) data))
+    count += -1
+  }
+  return value
+}
+
+to _wavSkip filename count {
+  comment 'Discard bounded blocks, including RIFF padding, without allocating a whole chunk.'
+  repeatUntil (count <= 0) {
+    local 'n' count
+    if (n > 512) {
+      n = 512
+    }
+    if ((size ('[file:readBytes]' n filename)) != n) {
+      _wavFail filename 'Incomplete WAV chunk'
+    }
+    count = (count - n)
+  }
+}
+
+to _wavStream filename fmt {
+  comment 'Read and play WAV audio in small chunks to minimize memory usage.'
+  local 'data' ('[data:newByteArray]' 512)
+  local 'remaining' (at 2 fmt)
+  local 'frameBytes' (at 3 fmt)
+  local 'is16Bit' (at 4 fmt)
+  local 'decimate' (at 5 fmt)
+  local 'phase' 0
+  repeatUntil (remaining <= 0) {
+    local 'n' ('[file:readInto]' data filename)
+    if (n > remaining) {
+      n = remaining
+    }
+    if (or (n <= 0) ((n % frameBytes) != 0)) {
+      return 'Incomplete WAV data'
+    }
+    phase = (_wavPlayBuffer data n frameBytes is16Bit decimate phase)
+    if (phase < 0) {
+      return 'Audio output not responding'
+    }
+    remaining = (remaining - n)
+  }
+  return ''
+}
+
+to _wavWriteSamples samples {
+  comment 'Write all audio samples to the output buffer, retrying when full and preventing infinite waits.'
+  local 'written' 0
+  local 'retries' 0
+  repeatUntil (written >= (size samples)) {
+    local 'n' ('[sound:writeSamples]' samples (written + 1))
+    if (n > 0) {
+      written += n
+      retries = 0
+    } else {
+      waitMillis 1
+      retries += 1
+      if (retries >= 1000) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+to playWAVFile filename {
+  comment 'Play a WAV file using the default audio output for the connected board.'
+  local 'board' (boardType)
+  if (board == 'STEAMakers AI') {
+    playWAVFileI2S filename 7 15 16
+    return 0
+  }
+  if (board == 'Citilab ED1') {
+    playWAVFileGPIO filename 4
+    return 0
+  }
+  if (or (board == 'micro:STEAMakers') (board == 'Foxbit')) {
+    playWAVFileGPIO filename 21
+    return 0
+  }
+  if (or (board == 'ESP32') (board == 'ESP32 STEAMakers')) {
+    playWAVFileGPIO filename 25
+    return 0
+  }
+  if (board == 'ESP32-S2') {
+    playWAVFileGPIO filename 17
+    return 0
+  }
+  _wavFail filename 'Select GPIO or I2S output pins with the explicit WAV block'
+}
+
+to playWAVFileGPIO filename pin {
+  comment 'Play a WAV file through a specified GPIO pin, automatically using DAC or PWM depending on hardware support.'
+  _wavPlay filename false pin 0 0
+}
+
+to playWAVFileI2S filename dataPin bitClockPin wordClockPin {
+  comment 'Play a WAV file through an I2S audio device using configurable data, bit clock and word select pins.'
+  if (or (dataPin == bitClockPin) (or (dataPin == wordClockPin) (bitClockPin == wordClockPin))) {
+    _wavFail '' 'I2S pins must be different'
+  }
+  _wavPlay filename true dataPin bitClockPin wordClockPin
+}
+

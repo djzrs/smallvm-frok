@@ -1,0 +1,10 @@
+module 'Touch Screen' Input
+author MicroBlocks
+version 1 0
+tags qvga touch tft
+description 'Mouse pointer support for Boardie and the Linux VM, plus support for QVGA touch screen display on the (discontinued) IoT-Bus Io system.'
+
+  spec 'r' '[tft:tftTouched]' 'TFT touched'
+  spec 'r' '[tft:tftTouchX]' 'TFT touch X position'
+  spec 'r' '[tft:tftTouchY]' 'TFT touch Y position'
+  spec 'r' '[tft:tftTouchPressure]' 'TFT touch pressure'

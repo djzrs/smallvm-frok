@@ -1,0 +1,27 @@
+module 'Jacdac Motion' Input
+author 'Sam McHardy'
+version 0 2
+implements 'IR Motion (PIR)'
+depends Jacdac
+tags jacdac elecfreaks 'forward-education' motion presence pir sensor
+description 'The Jacdac motion sensor (for example the ELECFREAKS motion sensor or the Forward Education PIR sensor), with the same block as the IR Motion (PIR) library, so PIR projects run unchanged. Importing it replaces the IR Motion (PIR) library.
+
+The pin number picks the sensor: 1 is the first motion sensor plugged in, 2 the second. Any other number, such as a pin from a wired PIR project, means the first one.'
+
+  spec 'r' 'PIR' 'PIR at pin _ detected movement' 'auto' '10'
+  spec 'r' '_PIR' '_PIR at pin _' 'auto' '10'
+  spec ' ' '_pirLoop' '_pirLoop'
+
+to PIR pin {
+  comment 'Motion service 0x1179a749, reading register 0x101: moving (bool).'
+  return (('_jd_reading' ('_jd_role' 293185353 ('_jd_pick' pin 293185353) true)) == 1)
+}
+
+to '_PIR' pin {
+  comment 'Not used: kept so that the IR Motion (PIR) library''s blocks are all here.'
+  return ('[data:makeList]' pin ('PIR' pin))
+}
+
+to '_pirLoop' {
+  comment 'Not used: the Jacdac module reports motion itself.'
+}

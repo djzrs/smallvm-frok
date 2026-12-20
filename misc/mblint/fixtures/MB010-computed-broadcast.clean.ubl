@@ -1,0 +1,10 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+
+  spec ' ' 'fx_send' 'fx send _' 'num' 1
+
+to fx_send n {
+  sendBroadcast 'fx_1'
+}

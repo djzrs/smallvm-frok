@@ -1,0 +1,91 @@
+module 'Jacdac Servo' Output
+author 'Sam McHardy'
+version 0 1
+implements Servo
+depends Jacdac
+tags jacdac elecfreaks servo motor angle rotation
+description 'The Jacdac servo module (for example the ELECFREAKS servo module), with the same blocks as the Servo library, so servo projects run unchanged. Importing it replaces the Servo library. The servo number is the Jacdac servo number: 1 is the first servo module plugged in.
+
+Angles follow the Servo library: 0 is the middle, 90 and -90 the ends, and positive angles give the shorter pulse. The module''s own angle range (its min_angle and max_angle) is read once and the angle is centred on it.'
+variables _jdservo_last
+
+  spec ' ' 'setServoAngle' 'set servo _ to _ degrees (-90 to 90)' 'num num' 1 90
+  spec ' ' 'setServoSpeed' 'set servo _ to speed _ (-100 to 100)' 'num num' 1 100
+  spec ' ' 'stopServo' 'stop servo _' 'num' 1
+  spec 'r' '_servoIndex' '_servoIndex _' 'num' 1
+  spec ' ' '_servoPulse' '_servoPulse pin _ usecs _' 'num num' 1 1500
+  spec ' ' '_servoUpdateLoop' '_servoUpdateLoop'
+  space
+  spec 'r' '_jdservo_range' '_jdservo_range _' 'auto'
+  spec ' ' '_jdservo_write' '_jdservo_write _ angle _' 'num num' 1 0
+
+to '_jdservo_range' role {
+  comment 'The module''s min_angle (register 0x110) and max_angle (0x111), in 1/65536 degree; -90 to 90 if it does not answer.'
+  local 'lo' ('_jd_register' role 272)
+  local 'hi' ('_jd_register' role 273)
+  if (or (lo == false) (hi == false)) {
+    return ('[data:makeList]' -5898240 5898240)
+  }
+  return ('[data:makeList]' lo hi)
+}
+
+to '_jdservo_write' which angle {
+  comment 'Servo service 0x12fc9103: enabled (register 0x01) on, and angle (0x02, i16.16 degrees), in one frame.'
+  local 'role' ('_jd_role' 318542083 which false)
+  local 'packets' ('_jd_packet' 8193 ('[data:makeList]' 1))
+  for b ('_jd_packet' 8194 ('_jd_leBytes' angle 4)) {
+    '[data:addLast]' b packets
+  }
+  '_jd_sendPackets' role packets
+  _jdservo_last = angle
+}
+
+to '_servoIndex' which {
+  comment 'Not used: the Jacdac module makes its own pulses. Kept so that the Servo library''s blocks are all here.'
+  return which
+}
+
+to '_servoPulse' pin usecs {
+  comment 'Not used: the Jacdac module makes its own pulses.'
+}
+
+to '_servoUpdateLoop' {
+  comment 'Not used: the Jacdac module makes its own pulses.'
+}
+
+to setServoAngle which degrees optionalReverse {
+  local 'reversed' false
+  if ((pushArgCount) > 2) {
+    reversed = optionalReverse
+  }
+  if reversed {
+    degrees = (0 - degrees)
+  }
+  local 'range' ('_jdservo_range' ('_jd_role' 318542083 which false))
+  local 'centre' (((at 1 range) + (at 2 range)) / 2)
+  '_jdservo_write' which (centre + (degrees * 65536))
+}
+
+to setServoSpeed which speed optionalReverse {
+  comment 'For a continuous rotation servo: like MakeCode, speed -100 to 100 maps onto the angle range; a speed under 2 stops it.'
+  local 'reversed' false
+  if ((pushArgCount) > 2) {
+    reversed = optionalReverse
+  }
+  if reversed {
+    speed = (0 - speed)
+  }
+  if ((absoluteValue speed) < 2) {
+    stopServo which
+    return 0
+  }
+  speed = (maximum -100 (minimum speed 100))
+  local 'range' ('_jdservo_range' ('_jd_role' 318542083 which false))
+  local 'centre' (((at 1 range) + (at 2 range)) / 2)
+  '_jdservo_write' which (centre + ((((at 2 range) - centre) / 100) * speed))
+}
+
+to stopServo which {
+  comment 'enabled (register 0x01) off: the module stops sending pulses.'
+  '_jd_sendPackets' ('_jd_role' 318542083 which false) ('_jd_packet' 8193 ('[data:makeList]' 0))
+}

@@ -1,0 +1,27 @@
+module 'Nezha ESP32 Speech Recognition' Input
+author 'Elecfreaks Team'
+version 1 2
+choices nezha_SR_Language CN EN
+description 'Speech recognition (previously named Nezha ESP32 SR)'
+
+  spec ' ' 'nezha_SR_Enable' 'enable speech recognition _' 'menu.nezha_SR_Language' 'CN'
+  spec ' ' '[elfreaks:SR_Disable]' 'disable speech recognition'
+  spec ' ' 'nezha_SR_Register' 'when _ recognized broadcast _' 'str str.broadcastMenu' '' 'go!'
+
+to _nezha_SR_ParseLanguage language {
+  if (or (language == 'CN') (language == '中文')) {
+    return 0
+  } (or (language == 'EN') (language == '英文')) {
+    return 1
+  }
+  return 0
+}
+
+to nezha_SR_Enable language {
+  '[elfreaks:SR_Enable]' (_nezha_SR_ParseLanguage language)
+}
+
+to nezha_SR_Register str message {
+  '[elfreaks:SR_Register]' str message
+}
+

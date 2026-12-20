@@ -1,0 +1,11 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+choices fxColour red green
+
+  spec ' ' 'fx_show' 'fx show _' 'menu.fxColor' 'red'
+
+to fx_show c {
+  sayIt c
+}

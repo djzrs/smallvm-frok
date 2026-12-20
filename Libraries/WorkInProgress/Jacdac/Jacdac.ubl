@@ -1,0 +1,906 @@
+module Jacdac Comm
+author 'Sam McHardy'
+version 0 2
+tags jacdac elecfreaks bus modules
+description 'Jacdac bus support, used by the Jacdac module libraries. Needs a VM with the experimental jacdac primitives (ESP32, ESP32-S3, micro:bit V2 and Calliope mini v3 for now).
+
+The bus starts by itself on first use: on pin 12 on a micro:bit or Calliope mini v3 (the Jacdac pin on both), on pin 26 elsewhere. Use "Jacdac start on pin" to choose another pin.
+
+A background task reads every frame, keeps a table of the devices that announce themselves (a device that stops announcing for 2 seconds is dropped), keeps sensors streaming, and drops the repeated copies of each event. The board announces itself as a client every 500 ms.
+
+"Jacdac devices" lists what is plugged in: each device''s short id (as the Jacdac dashboard and MakeCode show it) and its services.'
+variables _jd_pin _jd_myId _jd_devKeys _jd_devIds _jd_devClasses _jd_devSeen _jd_devRestart _jd_devEvent _jd_devFlags _jd_lastCrc _jd_pending _jd_roles _jd_ignored _jd_lastTick _jd_restart _jd_stats _jd_heard _jd_test
+
+  spec ' ' 'jacdac_start' 'Jacdac start : on pin _' 'num' 12
+  spec 'r' 'jacdac_devices' 'Jacdac devices'
+  spec 'r' 'jacdac_deviceCount' 'Jacdac device count'
+  space
+  spec ' ' 'jacdac_ignoreDevice' 'Jacdac ignore device _' 'str' 'AB12'
+  spec 'r' 'jacdac_stats' 'Jacdac stats'
+  spec 'r' 'jacdac_check' 'Jacdac check'
+  spec 'r' 'jacdac_busTest' 'Jacdac bus test _ seconds' 'num' 10
+  spec ' ' 'jacdac_stop' 'Jacdac stop'
+  space
+  spec 'r' '_jd_role' '_jd_role class _ number _ streams _' 'num num bool' 0 1 false
+  spec 'r' '_jd_reading' '_jd_reading _' 'auto'
+  spec 'r' '_jd_pick' '_jd_pick _ class _' 'auto num'
+  spec 'r' '_jd_register' '_jd_register _ reg _' 'auto num' '' 0
+  spec ' ' '_jd_sendPackets' '_jd_sendPackets _ packets _' 'auto auto'
+  spec ' ' '_jd_remember' '_jd_remember _ command _ packet _' 'auto num auto'
+  spec ' ' '_jd_rewrite' '_jd_rewrite _' 'auto'
+  spec 'r' '_jd_sendOne' '_jd_sendOne _ packet _' 'auto auto'
+  spec ' ' '_jd_ack' '_jd_ack _ crc _' 'num num'
+  spec ' ' '_jd_retryWrites' '_jd_retryWrites'
+  spec 'r' '_jd_crc' '_jd_crc _' 'auto'
+  spec 'r' '_jd_packet' '_jd_packet command _ payload _' 'num auto' 0
+  spec 'r' '_jd_le' '_jd_le _ at _ bytes _' 'auto num num' '' 1 2
+  spec 'r' '_jd_leBytes' '_jd_leBytes _ bytes _' 'num num' 0 4
+  space
+  spec ' ' '_jd_ensureStarted' '_jd_ensureStarted'
+  spec ' ' '_jd_loop' '_jd_loop'
+  spec ' ' '_jd_pump' '_jd_pump'
+  spec ' ' '_jd_handleFrame' '_jd_handleFrame _' 'auto'
+  spec ' ' '_jd_announce' '_jd_announce _ at _ key _' 'auto num num'
+  spec ' ' '_jd_addDevice' '_jd_addDevice _ key _' 'auto num'
+  spec ' ' '_jd_report' '_jd_report _ at _ key _' 'auto num num'
+  spec ' ' '_jd_event' '_jd_event _ at _ role _ device _' 'auto num auto num'
+  spec ' ' '_jd_tick' '_jd_tick'
+  spec ' ' '_jd_testCount' '_jd_testCount _ at _ key _' 'auto num num'
+  spec 'r' '_jd_percent' '_jd_percent _ of _' 'num num'
+  spec 'r' '_jd_testPackets' '_jd_testPackets _ seconds _' 'auto num'
+  spec 'r' '_jd_testReport' '_jd_testReport _ seconds _ nrf _ samples _ off _' 'auto num bool num num'
+  spec ' ' '_jd_dropStale' '_jd_dropStale'
+  spec ' ' '_jd_bindRoles' '_jd_bindRoles'
+  spec ' ' '_jd_unbindDevice' '_jd_unbindDevice _' 'num'
+  spec ' ' '_jd_keepStreaming' '_jd_keepStreaming'
+  spec ' ' '_jd_syncReading' '_jd_syncReading _' 'auto'
+  spec ' ' '_jd_sendAnnounce' '_jd_sendAnnounce'
+  spec ' ' '_jd_send' '_jd_send _ flags _ packets _' 'auto num auto'
+  spec 'r' '_jd_shortId' '_jd_shortId _' 'auto'
+  spec 'r' '_jd_serviceName' '_jd_serviceName _' 'num'
+  spec 'r' '_jd_classNames' '_jd_classNames'
+
+to '_jd_addDevice' frame key {
+  comment 'A new device: remember its key, full id, services and restart counter.'
+  local 'id' ('[data:makeList]')
+  for i 8 {
+    '[data:addLast]' (at (i + 4) frame) id
+  }
+  '[data:addLast]' key _jd_devKeys
+  '[data:addLast]' id _jd_devIds
+  '[data:addLast]' ('[data:makeList]') _jd_devClasses
+  '[data:addLast]' (millisOp) _jd_devSeen
+  '[data:addLast]' 0 _jd_devRestart
+  '[data:addLast]' -1 _jd_devEvent
+  '[data:addLast]' 0 _jd_devFlags
+}
+
+to '_jd_announce' frame p key {
+  comment 'Announce: u16 flags (low 4 bits are the restart counter), u8 packet count, u8 reserved, then one u32 service class per service index 1..N.'
+  local 'i' ('[data:find]' key _jd_devKeys)
+  if (i < 1) {
+    if (('[data:find]' key _jd_ignored) > 0) {return}
+    '_jd_addDevice' frame key
+    i = (size _jd_devKeys)
+  }
+  atPut i _jd_devSeen (millisOp)
+  atPut 4 _jd_stats ((at 4 _jd_stats) + 1)
+  local 'restart' ((at (p + 4) frame) & 15)
+  local 'count' ((at p frame) / 4)
+  local 'classes' (at i _jd_devClasses)
+  if (or (restart < (at i _jd_devRestart)) ((size classes) != (count - 1))) {
+    comment 'New, restarted or changed device: read its services again and bind roles afresh.'
+    '_jd_unbindDevice' key
+    atPut i _jd_devEvent -1
+    classes = ('[data:makeList]')
+    for s (count - 1) {
+      '[data:addLast]' ('_jd_le' frame ((p + 4) + (4 * s)) 4) classes
+    }
+    atPut i _jd_devClasses classes
+    '_jd_bindRoles'
+  }
+  atPut i _jd_devRestart restart
+  atPut i _jd_devFlags ('_jd_le' frame (p + 4) 2)
+}
+
+to '_jd_bindRoles' {
+  comment 'Bind each unbound role to the Nth service of its class, counting devices in the order they were first seen.'
+  for role _jd_roles {
+    if ((at 3 role) == 0) {
+      local 'seen' 0
+      for d (size _jd_devKeys) {
+        local 'classes' (at d _jd_devClasses)
+        for s (size classes) {
+          if ((at s classes) == (at 1 role)) {
+            seen += 1
+            if (seen == (at 2 role)) {
+              atPut 3 role (at d _jd_devKeys)
+              atPut 4 role s
+              atPut 7 role 0
+              atPut 12 role (at d _jd_devIds)
+              atPut 10 role ('[data:makeList]')
+              atPut 14 role ('[data:makeList]')
+              '_jd_rewrite' role
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+to '_jd_classNames' {
+  comment 'Service classes and names from the Jacdac spec (services.json), for the device list.'
+  return ('[data:makeList]' 343122531 'button' 505087730 'gyroscope' 309087410 'reflected light' 337275786 'distance' 372485145 'DC voltage measurement' 400333340 'light level' 491430835 'soil moisture' 337754823 'temperature' 382210232 'humidity' 369743088 'LED' 318542083 'servo' 521405449 'accelerometer' 458731991 'buzzer' 284830153 'rotary encoder' 318642191 'magnetic field level' 293185353 'motion' 527306128 'UV index' 530893146 'power' 406840918 'relay' 346888797 'sound level' 508264038 'role manager' 272387813 'unique brain' 316415946 'logger')
+}
+
+to '_jd_dropStale' {
+  comment 'Forget devices that have not announced for 2 seconds.'
+  local 'now' (millisOp)
+  local 'i' 1
+  repeatUntil (i > (size _jd_devKeys)) {
+    if ((now - (at i _jd_devSeen)) > 2000) {
+      '_jd_unbindDevice' (at i _jd_devKeys)
+      '[data:delete]' i _jd_devKeys
+      '[data:delete]' i _jd_devIds
+      '[data:delete]' i _jd_devClasses
+      '[data:delete]' i _jd_devSeen
+      '[data:delete]' i _jd_devRestart
+      '[data:delete]' i _jd_devEvent
+      '[data:delete]' i _jd_devFlags
+    } else {
+      i += 1
+    }
+  }
+}
+
+to '_jd_ensureStarted' {
+  if (_jd_pin == 0) {
+    jacdac_start
+  } else {
+    comment 'Restarts the loop after stop all; does nothing while it is running.'
+    sendBroadcast '_jd_loop'
+  }
+}
+
+to '_jd_event' frame p role devIndex {
+  comment 'An event report: command 0x8000 + counter (7 bits) * 256 + event code. Each event is sent up to 3 times with the same counter, and the counter is shared by all services of a device, so a counter that is not newer than the last one seen from that device is a repeat.'
+  local 'counter' ((at (p + 3) frame) & 127)
+  local 'last' (at devIndex _jd_devEvent)
+  local 'ahead' ((counter - last) & 127)
+  if (and (last >= 0) (or (ahead == 0) (ahead >= 64))) {
+    atPut 6 _jd_stats ((at 6 _jd_stats) + 1)
+    return 0
+  }
+  atPut devIndex _jd_devEvent counter
+  atPut 5 _jd_stats ((at 5 _jd_stats) + 1)
+  local 'code' (at (p + 2) frame)
+  atPut 11 role ((at 11 role) + 1)
+  comment 'Events only keep the state up to date; nothing is queued. Down (1) and hold (0x81, every 500 ms while held) mean pressed, up (2) means released.'
+  if (or (code == 1) (code == 129)) {
+    atPut 13 role true
+    atPut 8 role (millisOp)
+  }
+  if (code == 2) {
+    atPut 13 role false
+  }
+}
+
+to '_jd_handleFrame' frame {
+  comment 'Frame: crc (2 bytes), size, flags, device id (8 bytes), then packets. Each packet: size, service index, command (2 bytes), payload, padded to 4 bytes. Commands (flags bit 0) are for other devices, so only reports are read.'
+  atPut 1 _jd_stats ((at 1 _jd_stats) + 1)
+  if (((at 4 frame) & 1) == 1) {return}
+  local 'key' ((((at 5 frame) | ((at 6 frame) << 8)) | ((at 7 frame) << 16)) | (((at 8 frame) & 63) << 24))
+  local 'last' (12 + (at 3 frame))
+  local 'p' 13
+  repeatUntil ((p + 3) > last) {
+    atPut 2 _jd_stats ((at 2 _jd_stats) + 1)
+    if (isType _jd_test 'list') {
+      '_jd_testCount' frame p key
+    }
+    if ((at (p + 1) frame) == 63) {
+      '_jd_ack' key ((at (p + 2) frame) | ((at (p + 3) frame) << 8))
+    } else {
+    if (and ((at (p + 1) frame) == 0) (and ((at (p + 2) frame) == 0) ((at (p + 3) frame) == 0))) {
+      '_jd_announce' frame p key
+    } else {
+      if (and (isType _jd_heard 'list') ((at (p + 1) frame) == 0)) {
+        comment 'A control service report other than an announce: an answer to Jacdac check.'
+        if (('[data:find]' key _jd_heard) < 1) {
+          '[data:addLast]' key _jd_heard
+        }
+      }
+      '_jd_report' frame p key
+    }
+    }
+    p = (p + (4 * (((at p frame) + 7) / 4)))
+  }
+}
+
+to '_jd_keepStreaming' {
+  comment 'Ask each bound sensor for 255 more readings (streaming_samples, register 0x03) when it is new, has sent 128 of them, has been quiet for a second, or 20 seconds have passed. Counting readings keeps a fast sensor streaming.'
+  local 'now' (millisOp)
+  for role _jd_roles {
+    if (and (at 9 role) ((at 3 role) != 0)) {
+      '_jd_syncReading' role
+      if (and ((at 18 role) == 0) (not (isType _jd_test 'list'))) {
+        comment 'Let the VM take this role''s readings from now on (see _jd_syncReading).'
+        local 'entry' ('[jacdac:watch]' (at 3 role) (at 4 role))
+        if (entry != false) {
+          atPut 18 role entry
+          atPut 19 role 0
+        }
+      }
+      local 'armed' (at 7 role)
+      if (or (or (armed == 0) ((at 17 role) >= 128)) (or ((now - armed) > 20000) (and ((now - armed) > 1000) ((now - (at 6 role)) > 1000)))) {
+        '_jd_sendPackets' role ('_jd_packet' 8195 ('[data:makeList]' 255))
+        atPut 7 role now
+        atPut 17 role 0
+      }
+    }
+  }
+}
+
+to '_jd_le' frame i n {
+  comment 'Little-endian number of n bytes (1, 2 or 4) starting at index i. A 4-byte value is signed and must fit in 25 bits.'
+  if (n == 1) {
+    return (at i frame)
+  }
+  local 'v' ((at i frame) | ((at (i + 1) frame) << 8))
+  if (n == 2) {
+    return v
+  }
+  v = (v | ((at (i + 2) frame) << 16))
+  local 'top' (at (i + 3) frame)
+  if (top > 127) {
+    return (v - 16777216)
+  }
+  return (v | (top << 24))
+}
+
+to '_jd_leBytes' n count {
+  comment 'The list of count bytes of n, little endian (two''s complement for a negative n).'
+  local 'result' ('[data:makeList]')
+  repeat count {
+    '[data:addLast]' (n & 255) result
+    n = (n >> 8)
+  }
+  return result
+}
+
+to '_jd_loop' {
+  comment 'Stop all ends this loop and empties the VM''s reading table, so each role watches again from a fresh entry.'
+  _jd_test = 0
+  for role _jd_roles {
+    atPut 18 role 0
+    atPut 19 role 0
+  }
+  forever {
+    '_jd_pump'
+    if (_jd_pending == true) {
+      '_jd_retryWrites'
+    }
+    if (((millisOp) - _jd_lastTick) >= 500) {
+      _jd_lastTick = (millisOp)
+      '_jd_tick'
+    }
+    waitMillis 5
+  }
+}
+
+to '_jd_packet' command payload {
+  comment 'One packet for _jd_sendPackets: size, service index (filled in later), command, payload, padding.'
+  local 'result' ('[data:makeList]' (size payload) 0 (command & 255) (command >> 8))
+  for b payload {
+    '[data:addLast]' b result
+  }
+  repeatUntil (((size result) % 4) == 0) {
+    '[data:addLast]' 0 result
+  }
+  return result
+}
+
+to '_jd_pump' {
+  comment 'Handle every frame waiting in the receive ring, and time the pass.'
+  local 't' (microsOp)
+  local 'n' 0
+  local 'frame' ('[jacdac:receive]')
+  repeatUntil (not (isType frame 'byte array')) {
+    '_jd_handleFrame' frame
+    n += 1
+    frame = ('[jacdac:receive]')
+  }
+  if (n > 0) {
+    t = ((microsOp) - t)
+    atPut 7 _jd_stats ((at 7 _jd_stats) + 1)
+    atPut 8 _jd_stats ((at 8 _jd_stats) + t)
+    atPut 9 _jd_stats (maximum t (at 9 _jd_stats))
+    atPut 10 _jd_stats (maximum n (at 10 _jd_stats))
+  }
+}
+
+to '_jd_pick' pin class {
+  comment 'For libraries that stand in for a wired one (implements): which module a pin number picks. 2 up to the number of modules of this class plugged in picks that one; anything else, such as a pin from a wired project, picks the first.'
+  if (and (isType pin 'number') (pin >= 2)) {
+    local 'count' 0
+    for classes _jd_devClasses {
+      for c classes {
+        if (c == class) {count += 1}
+      }
+    }
+    if (pin <= count) {return pin}
+  }
+  return 1
+}
+
+to '_jd_reading' role {
+  comment 'The latest reading (register 0x101) of a role, or false if none has come. A role less than 1.5 seconds old waits for its first reading, so a script that reads right after start gets a real value; later calls never wait.'
+  '_jd_syncReading' role
+  repeatUntil (or ((at 5 role) != false) (((millisOp) - (at 15 role)) > 1500)) {
+    waitMillis 20
+    '_jd_syncReading' role
+  }
+  return (at 5 role)
+}
+
+to '_jd_register' role reg {
+  comment 'The cached value of a register of a role, or false if no report has come. The first call for a register asks the device for it (command 0x1000 + register) and waits up to half a second; later calls only read the cache.'
+  local 'i' ('[data:find]' reg (at 10 role))
+  if (i > 0) {
+    return (at i (at 14 role))
+  }
+  repeatUntil (or ((at 3 role) != 0) (((millisOp) - (at 15 role)) > 1500)) {
+    waitMillis 20
+  }
+  if ((at 3 role) == 0) {return false}
+  local 'keys' (at 10 role)
+  i = ('[data:find]' reg keys)
+  if (i > 0) {
+    return (at i (at 14 role))
+  }
+  if (('[data:find]' (0 - reg) keys) > 0) {
+    comment 'Asked before and no answer came: do not wait again.'
+    return false
+  }
+  comment 'A negative key marks a question already sent.'
+  '[data:addLast]' (0 - reg) keys
+  '[data:addLast]' false (at 14 role)
+  '_jd_sendPackets' role ('_jd_packet' (4096 | reg) ('[data:makeList]'))
+  local 'until' ((millisOp) + 500)
+  repeatUntil (or (('[data:find]' reg (at 10 role)) > 0) ((millisOp) > until)) {
+    waitMillis 10
+  }
+  i = ('[data:find]' reg (at 10 role))
+  if (i > 0) {
+    return (at i (at 14 role))
+  }
+  return false
+}
+
+to '_jd_report' frame p key {
+  comment 'A report for a bound role: a register value (command 0x1000 + register) or an event (0x8000 and up).'
+  local 'svc' (at (p + 1) frame)
+  for role _jd_roles {
+    if (and ((at 3 role) == key) ((at 4 role) == svc)) {
+      local 'hi' (at (p + 3) frame)
+      if (hi > 127) {
+        '_jd_event' frame p role ('[data:find]' key _jd_devKeys)
+      } ((hi >> 4) == 1) {
+        local 'reg' ((at (p + 2) frame) | ((hi & 15) << 8))
+        if (reg == 257) {
+          comment 'The reading, decoded as _jd_le does but inline, since it comes many times a second.'
+          local 'n' (at p frame)
+          local 'v' (at (p + 4) frame)
+          if (n != 1) {
+            v = (v | ((at (p + 5) frame) << 8))
+            if (n != 2) {
+              v = (v | ((at (p + 6) frame) << 16))
+              local 'top' (at (p + 7) frame)
+              if (top > 127) {
+                v = (v - 16777216)
+              } else {
+                v = (v | (top << 24))
+              }
+            }
+          }
+          atPut 5 role v
+          atPut 6 role (millisOp)
+          atPut 17 role ((at 17 role) + 1)
+          atPut 3 _jd_stats ((at 3 _jd_stats) + 1)
+        } else {
+          local 'v' ('_jd_le' frame (p + 4) (minimum 4 (at p frame)))
+          local 'keys' (at 10 role)
+          local 'i' ('[data:find]' reg keys)
+          if (i > 0) {
+            atPut i (at 14 role) v
+          } else {
+            '[data:addLast]' reg keys
+            '[data:addLast]' v (at 14 role)
+          }
+        }
+      }
+      comment 'Only one role can be bound to a service.'
+      return
+    }
+  }
+}
+
+to '_jd_role' class n streams {
+  comment 'The role record for the Nth service of a class, made on first use. Fields: 1 class, 2 number, 3 device key (0 if unbound), 4 service index, 5 reading, 6 reading time, 7 streaming armed time, 8 time of the last down or hold event, 9 streams, 10 other register numbers, 11 events received, 12 device id, 13 pressed, 14 other register values, 15 time made, 16 last write to each register (see _jd_remember), 17 readings since streaming was armed, 18 entry in the VM''s reading table (0 if none), 19 readings taken from that entry.'
+  '_jd_ensureStarted'
+  for role _jd_roles {
+    if (and ((at 1 role) == class) ((at 2 role) == n)) {
+      return role
+    }
+  }
+  local 'r' ('[data:makeList]' class n 0 0 false 0 0 0 streams ('[data:makeList]') 0 0 false ('[data:makeList]') (millisOp) ('[data:makeList]') 0 0 0)
+  '[data:addLast]' r _jd_roles
+  '_jd_bindRoles'
+  return r
+}
+
+to '_jd_send' id flags packets {
+  comment 'Send one frame: crc and size (the primitive fills them in), flags, device id, packets.'
+  local 'bytes' ('[data:makeList]' 0 0 0 flags)
+  for b id {
+    '[data:addLast]' b bytes
+  }
+  for b packets {
+    '[data:addLast]' b bytes
+  }
+  if ((flags & 2) != 0) {
+    comment 'Acknowledgement requested: the acknowledgement carries this frame''s CRC, which the primitive would fill in, so work it out here.'
+    atPut 3 bytes ((size bytes) - 12)
+    _jd_lastCrc = ('_jd_crc' bytes)
+  }
+  bytes = ('[data:asByteArray]' bytes)
+  local 'start' (millisOp)
+  repeatUntil ('[jacdac:send]' bytes) {
+    comment 'The line is busy or the last frame is still going out. Each pass lets other tasks (and the display) run.'
+    if (((millisOp) - start) > 20) {
+      atPut 12 _jd_stats ((at 12 _jd_stats) + 1)
+      return false
+    }
+  }
+  atPut 11 _jd_stats ((at 11 _jd_stats) + 1)
+  return true
+}
+
+to '_jd_sendAnnounce' {
+  comment 'Our announce: flags 0x0800 (is a client) plus the restart counter, which counts up to 15 and stays there. No services.'
+  if (_jd_restart < 15) {
+    _jd_restart += 1
+  }
+  '_jd_send' _jd_myId 0 ('[data:makeList]' 4 0 0 0 _jd_restart 8 0 0)
+}
+
+to '_jd_sendPackets' role packets {
+  comment 'Send packets (one list of bytes, from _jd_packet joined together) as commands to the device and service of a role. A role less than 1.5 seconds old waits to be bound (devices announce every 500 ms), so a write right after start is not lost; an unbound older role drops the write.'
+  repeatUntil (or ((at 3 role) != 0) (((millisOp) - (at 15 role)) > 1500)) {
+    waitMillis 20
+  }
+  local 'p' 1
+  repeatUntil (p > (size packets)) {
+    local 'next' (p + (4 * (((at p packets) + 7) / 4)))
+    local 'command' ((at (p + 2) packets) | ((at (p + 3) packets) << 8))
+    if ((command >> 12) == 2) {
+      '_jd_remember' role command ('[data:copyFromTo]' packets p (next - 1))
+    }
+    p = next
+  }
+  if ((at 3 role) == 0) {return false}
+  comment 'One packet per frame: a module whose announce lacks the SupportsFrames flag (0x400) acts on only the first packet of a frame.'
+  local 'allSent' true
+  p = 1
+  repeatUntil (p > (size packets)) {
+    local 'next' (p + (4 * (((at p packets) + 7) / 4)))
+    if (not ('_jd_sendOne' role ('[data:copyFromTo]' packets p (next - 1)))) {
+      allSent = false
+    }
+    p = next
+  }
+  return allSent
+}
+
+to '_jd_remember' role command packet {
+  comment 'Keep the last write to each register of a role, so _jd_rewrite can send them again. Each entry: command, packet, CRC of the frame awaiting acknowledgement (-1 if none), time sent, tries.'
+  for w (at 16 role) {
+    if ((at 1 w) == command) {
+      atPut 2 w packet
+      atPut 5 w 0
+      return 0
+    }
+  }
+  '[data:addLast]' ('[data:makeList]' command packet -1 0 0) (at 16 role)
+}
+
+to '_jd_rewrite' role {
+  comment 'When a role is bound, send the last write to each register again: a module that restarts, or is plugged in after the program wrote to it, starts with its own defaults.'
+  local 'packets' ('[data:makeList]')
+  for w (at 16 role) {
+    for b (at 2 w) {
+      '[data:addLast]' b packets
+    }
+  }
+  if ((size packets) > 0) {
+    '_jd_sendPackets' role packets
+  }
+}
+
+to '_jd_sendOne' role packet {
+  comment 'Send one packet as its own frame. A register write to a device that announces SupportsACK (0x100) asks for an acknowledgement, and _jd_retryWrites sends it again if none comes.'
+  atPut 2 packet (at 4 role)
+  local 'command' ((at 3 packet) | ((at 4 packet) << 8))
+  local 'd' ('[data:find]' (at 3 role) _jd_devKeys)
+  local 'acked' false
+  if (and ((command >> 12) == 2) (d > 0)) {
+    acked = (((at d _jd_devFlags) & 256) != 0)
+  }
+  if (not ('_jd_send' (at 12 role) (ifExpression acked 3 1) packet)) {
+    return false
+  }
+  if acked {
+    for w (at 16 role) {
+      if ((at 1 w) == command) {
+        atPut 3 w _jd_lastCrc
+        atPut 4 w (millisOp)
+        _jd_pending = true
+      }
+    }
+  }
+  return true
+}
+
+to '_jd_ack' key crc {
+  comment 'An acknowledgement (service index 0x3f): its command is the CRC of the frame it acknowledges.'
+  for role _jd_roles {
+    if ((at 3 role) == key) {
+      for w (at 16 role) {
+        if ((at 3 w) == crc) {
+          atPut 3 w -1
+          atPut 13 _jd_stats ((at 13 _jd_stats) + 1)
+        }
+      }
+    }
+  }
+}
+
+to '_jd_retryWrites' {
+  comment 'Send again each write still unacknowledged after 40 ms, up to 3 more times. A write to an unbound role is dropped here; binding the role again resends it.'
+  local 'waiting' false
+  local 'now' (millisOp)
+  for role _jd_roles {
+    for w (at 16 role) {
+      if ((at 3 w) != -1) {
+        if (or ((at 3 role) == 0) ((at 5 w) >= 3)) {
+          if ((at 3 role) != 0) {
+            atPut 15 _jd_stats ((at 15 _jd_stats) + 1)
+          }
+          atPut 3 w -1
+        } else {
+          waiting = true
+          if ((now - (at 4 w)) > 40) {
+            atPut 5 w ((at 5 w) + 1)
+            atPut 14 _jd_stats ((at 14 _jd_stats) + 1)
+            atPut 4 w now
+            local 'ok' ('_jd_sendOne' role ('[data:copyFromTo]' (at 2 w) 1))
+          }
+        }
+      }
+    }
+  }
+  _jd_pending = waiting
+}
+
+to '_jd_crc' bytes {
+  comment 'CRC-16/CCITT, initial value 0xFFFF, over a frame from its size byte to the end, as Jacdac computes it.'
+  local 'crc' 65535
+  for i ((size bytes) - 2) {
+    local 'x' (((crc >> 8) ^ (at (i + 2) bytes)) & 255)
+    x = (x ^ (x >> 4))
+    crc = ((((crc << 8) ^ (x << 12)) ^ ((x << 5) ^ x)) & 65535)
+  }
+  return crc
+}
+
+to '_jd_serviceName' class {
+  local 'names' ('_jd_classNames')
+  local 'i' ('[data:find]' class names)
+  if (i > 0) {
+    return (at (i + 1) names)
+  }
+  local 'hex' ''
+  repeat 8 {
+    hex = ('[data:join]' (at ((class & 15) + 1) '0123456789abcdef') hex)
+    class = (class >> 4)
+  }
+  return ('[data:join]' '0x' hex)
+}
+
+to '_jd_shortId' id {
+  comment 'The 4-character short id Jacdac tools show for a device id: FNV-1a over the 8 id bytes, folded to 30 bits, then two letters and two digits. 32-bit arithmetic is done in 16-bit halves.'
+  local 'hi' 33052
+  local 'lo' 40389
+  for b id {
+    local 'low' (lo * 403)
+    local 'high' ((((low >> 16) + (hi * 403)) + (lo * 256)) & 65535)
+    lo = ((low & 65535) ^ b)
+    hi = high
+  }
+  local 'h' ((((hi & 16383) << 16) | lo) ^ (hi >> 14))
+  return ('[data:join]' ('[data:unicodeString]' (65 + (h % 26))) ('[data:unicodeString]' (65 + ((h / 26) % 26))) ('[data:unicodeString]' (48 + ((h / 676) % 10))) ('[data:unicodeString]' (48 + ((h / 6760) % 10))))
+}
+
+to '_jd_syncReading' role {
+  comment 'Copy any new reading of a role from the VM''s reading table. On a VM with the table, [jacdac:receive] keeps frames holding only readings of watched roles and stores the latest one, so they cost no MicroBlocks code per reading.'
+  if ((at 18 role) == 0) {return}
+  local 'r' ('[jacdac:reading]' (at 18 role) (at 19 role))
+  if (not (isType r 'list')) {return}
+  local 'n' ((at 1 r) - (at 19 role))
+  atPut 19 role (at 1 r)
+  local 'bytes' (at 3 r)
+  atPut 5 role ('_jd_le' bytes 1 (minimum 4 (size bytes)))
+  atPut 6 role (at 2 r)
+  atPut 17 role ((at 17 role) + n)
+  atPut 2 _jd_stats ((at 2 _jd_stats) + n)
+  atPut 3 _jd_stats ((at 3 _jd_stats) + n)
+}
+
+to '_jd_tick' {
+  '_jd_sendAnnounce'
+  '_jd_dropStale'
+  '_jd_bindRoles'
+  '_jd_keepStreaming'
+}
+
+to '_jd_testCount' frame p key {
+  comment 'Bus test: count one packet from a device. At its announce, add the packet count it gives (byte 3 of the payload: packets since its last announce, this one included) less one to sent, and the packets seen since then to got. Less one because jacdac-c counts its announce twice. An announce over 750 ms after the last one means one was lost: count it, and skip that interval.'
+  local 'e' 0
+  for x _jd_test {
+    if ((at 1 x) == key) {
+      e = x
+    }
+  }
+  if (e == 0) {
+    comment 'Fields: key, last announce time, packets since, sent, got, missed announces.'
+    e = ('[data:makeList]' key 0 0 0 0 0)
+    '[data:addLast]' e _jd_test
+  }
+  atPut 3 e ((at 3 e) + 1)
+  if (and ((at (p + 1) frame) == 0) (and ((at (p + 2) frame) == 0) ((at (p + 3) frame) == 0))) {
+    local 'now' (millisOp)
+    local 'gap' (now - (at 2 e))
+    if ((at 2 e) > 0) {
+      if (gap < 750) {
+        atPut 4 e ((at 4 e) + (maximum 0 ((at (p + 6) frame) - 1)))
+        atPut 5 e ((at 5 e) + (at 3 e))
+      } else {
+        atPut 6 e (((at 6 e) + ((gap + 250) / 500)) - 1)
+      }
+    }
+    atPut 2 e now
+    atPut 3 e 0
+  }
+}
+
+to '_jd_percent' n total {
+  comment 'n as a percentage of total, with one decimal.'
+  if (total == 0) {return '-'}
+  local 'tenths' (((n * 1000) + (total / 2)) / total)
+  return ('[data:join]' (tenths / 10) '.' (tenths % 10) '%')
+}
+
+to '_jd_testReport' entries seconds nrf samples xtalOff {
+  comment 'The bus test''s report lines.'
+  local 's' ('[jacdac:stats]')
+  local 'result' ('_jd_testPackets' entries seconds)
+  '[data:addLast]' ('[data:join]' 'frames ' (at 2 s) ', CRC ' (at 3 s) ', bad ' (at 7 s) ', overruns ' (at 4 s) ', sent ' (at 5 s) ', send failed ' ((at 6 s) + (at 12 _jd_stats))) result
+  if nrf {
+    local 'd' ('[jacdac:debugRegs]')
+    local 'late' ''
+    if ((size d) > 23) {
+      late = ('[data:join]' ', end pulse late max ' (at 15 d) ' us')
+    }
+    '[data:addLast]' ('[data:join]' 'irq max ' (at 7 d) ' us, over 100 us ' (at 6 d) ', re-arm max ' (at 11 d) ' us' late ', no end ' (at 8 d) ', deferred ' (at 10 d) ', crystal off ' xtalOff ' of ' samples) result
+  }
+  return result
+}
+
+to '_jd_testPackets' entries seconds {
+  comment 'The bus test''s packet lines: packets seen against packets the modules say they sent, overall and for the worst module. Only modules that give a packet count are counted; most give 0.'
+  local 'result' ('[data:makeList]')
+  local 'sent' 0
+  local 'got' 0
+  local 'counting' 0
+  local 'missed' 0
+  local 'worst' 0
+  local 'worstPct' 1001
+  for e entries {
+    missed += (at 6 e)
+    if ((at 4 e) > 0) {
+      sent += (at 4 e)
+      got += (at 5 e)
+      counting += 1
+      local 'pct' (((at 5 e) * 1000) / (at 4 e))
+      if (pct < worstPct) {
+        worstPct = pct
+        worst = e
+      }
+    }
+  }
+  if (sent > 0) {
+    '[data:addLast]' ('[data:join]' seconds ' s, ' (size entries) ' modules, ' counting ' with packet counts: got ' got ' of ' sent ' packets (' ('_jd_percent' got sent) ')') result
+    local 'name' '?'
+    local 'i' ('[data:find]' (at 1 worst) _jd_devKeys)
+    if (i > 0) {
+      name = ('_jd_shortId' (at i _jd_devIds))
+    }
+    '[data:addLast]' ('[data:join]' 'worst ' name ' ' ('_jd_percent' (at 5 worst) (at 4 worst)) ', missed announces ' missed) result
+  } else {
+    '[data:addLast]' ('[data:join]' seconds ' s, ' (size entries) ' modules: no packet counts in their announces, missed announces ' missed) result
+  }
+  return result
+}
+
+to '_jd_unbindDevice' key {
+  for role _jd_roles {
+    if ((at 3 role) == key) {
+      if ((at 18 role) > 0) {
+        '[jacdac:unwatch]' (at 18 role)
+        atPut 18 role 0
+      }
+      atPut 3 role 0
+      atPut 5 role false
+      atPut 13 role false
+    }
+  }
+}
+
+to jacdac_check {
+  comment 'The counters since start, then the devices that answer a request for their product identifier (control register 0x181), sent three times with the line open drain and again push-pull. A device that answers can hear this board. Leaves the bus push-pull.'
+  '_jd_ensureStarted'
+  local 'until' ((millisOp) + 1500)
+  repeatUntil (or ((size _jd_devKeys) > 0) ((millisOp) > until)) {
+    waitMillis 20
+  }
+  local 's' ('[jacdac:stats]')
+  local 'result' ('[data:makeList]' ('[data:join]' 'heard ' (at 2 s) ' frames, ' (at 3 s) ' CRC errors, ' (at 7 s) ' bad') ('[data:join]' 'sent ' (at 5 s) ' frames, ' ((at 6 s) + (at 12 _jd_stats)) ' failed'))
+  for mode ('[data:makeList]' 0 2) {
+    local 'ok' ('[jacdac:start]' _jd_pin mode)
+    _jd_heard = ('[data:makeList]')
+    repeat 3 {
+      for id ('[data:copyFromTo]' _jd_devIds 1) {
+        '_jd_send' id 1 ('_jd_packet' 4481 ('[data:makeList]'))
+      }
+      waitMillis 150
+    }
+    local 'line' 'open drain:'
+    if (mode == 2) {
+      line = 'push-pull:'
+    }
+    line = ('[data:join]' line ' ' (size _jd_heard) ' of ' (size _jd_devKeys) ' answered')
+    for i (size _jd_devKeys) {
+      if (('[data:find]' (at i _jd_devKeys) _jd_heard) < 1) {
+        line = ('[data:join]' line ', not ' ('_jd_shortId' (at i _jd_devIds)))
+      }
+    }
+    '[data:addLast]' line result
+  }
+  _jd_heard = 0
+  return result
+}
+
+to jacdac_busTest seconds {
+  comment 'Restart the bus (clearing its counters), listen for some seconds, then compare the packets seen with the packets each module''s announce says it sent, which catches frames whose start pulse was missed. On a micro:bit or Calliope also report interrupt timing and how often the crystal clock was off.'
+  '_jd_ensureStarted'
+  local 'nrf' (or (('[data:find]' 'micro:bit' (boardType)) == 1) (('[data:find]' 'Calliope' (boardType)) == 1))
+  local 'ok' ('[jacdac:start]' _jd_pin 2)
+  atPut 12 _jd_stats 0
+  _jd_test = ('[data:makeList]')
+  comment 'Every packet must reach _jd_testCount, so the VM takes no readings during the test. _jd_keepStreaming watches again after it.'
+  '[jacdac:unwatch]'
+  for role _jd_roles {
+    atPut 18 role 0
+  }
+  local 'samples' 0
+  local 'xtalOff' 0
+  local 'end' ((millisOp) + (seconds * 1000))
+  repeatUntil ((millisOp) > end) {
+    if nrf {
+      local 'regs' ('[jacdac:debugRegs]')
+      samples += 1
+      if (((at ((size regs) - 2) regs) & 65537) != 65537) {
+        xtalOff += 1
+      }
+    }
+    waitMillis 50
+  }
+  local 'entries' _jd_test
+  _jd_test = 0
+  return ('_jd_testReport' entries seconds nrf samples xtalOff)
+}
+
+to jacdac_deviceCount {
+  '_jd_ensureStarted'
+  return (size _jd_devKeys)
+}
+
+to jacdac_devices {
+  comment 'One line per device: its short id, then its services.'
+  '_jd_ensureStarted'
+  local 'result' ('[data:makeList]')
+  for i (size _jd_devKeys) {
+    local 'line' ('_jd_shortId' (at i _jd_devIds))
+    for class (at i _jd_devClasses) {
+      line = ('[data:join]' line ' ' ('_jd_serviceName' class))
+    }
+    '[data:addLast]' line result
+  }
+  return result
+}
+
+to jacdac_ignoreDevice shortId {
+  comment 'Leave a device out of the device list and of role binding, for example a second board on the same bus.'
+  '_jd_ensureStarted'
+  for i (size _jd_devKeys) {
+    if (('_jd_shortId' (at i _jd_devIds)) == shortId) {
+      '[data:addLast]' (at i _jd_devKeys) _jd_ignored
+      atPut i _jd_devSeen -100000
+    }
+  }
+  '_jd_dropStale'
+  '_jd_bindRoles'
+}
+
+to jacdac_start optionalPin {
+  if ((pushArgCount) > 0) {
+    _jd_pin = optionalPin
+  } else {
+    _jd_pin = 26
+    for name ('[data:makeList]' 'micro:bit' 'Calliope' 'micro:STEAMakers' 'Foxbit' 'Springbot') {
+      if (('[data:find]' name (boardType)) == 1) {
+        comment 'Pin 12: the Jacdac pin of a micro:bit edge connector adapter (P0.12 on the micro:bit), and of the Calliope mini v3''s Jacdac ports. The ESP32 boards listed have the micro:bit''s shape and pin numbering.'
+        _jd_pin = 12
+      }
+    }
+  }
+  comment 'Option 2: drive the line push-pull when sending, as MakeCode does. With open drain the rising edges are left to the pull-ups, which can be too slow for 1 Mbaud.'
+  if (not ('[jacdac:start]' _jd_pin 2)) {
+    sayIt 'Jacdac could not start on pin' _jd_pin
+    return 0
+  }
+  if (_jd_roles == 0) {
+    _jd_roles = ('[data:makeList]')
+    _jd_devKeys = ('[data:makeList]')
+    _jd_devIds = ('[data:makeList]')
+    _jd_devClasses = ('[data:makeList]')
+    _jd_devSeen = ('[data:makeList]')
+    _jd_devRestart = ('[data:makeList]')
+    _jd_devEvent = ('[data:makeList]')
+    _jd_devFlags = ('[data:makeList]')
+    _jd_ignored = ('[data:makeList]')
+    _jd_stats = (newList 15 0)
+    comment 'The VM may still hold reading table entries from an earlier program.'
+    '[jacdac:unwatch]'
+    _jd_pending = false
+    _jd_restart = 0
+    _jd_lastTick = 0
+    _jd_myId = ('[data:makeList]')
+    repeat 8 {
+      '[data:addLast]' (random 0 255) _jd_myId
+    }
+    sendBroadcast '_jd_loop'
+  }
+}
+
+to jacdac_stats {
+  comment 'Counters: frames (not counting those the VM took as readings), packets, readings, announces, events, repeated events dropped, pump passes, pump microseconds (total), longest pass (usecs), most frames in one pass, frames sent, sends given up (line busy for 20 ms), writes acknowledged, writes sent again, writes given up (no acknowledgement after 4 tries).'
+  '_jd_ensureStarted'
+  return ('[data:copyFromTo]' _jd_stats 1)
+}
+
+to jacdac_stop {
+  comment 'Release the bus pin. Jacdac start (or any Jacdac block) starts it again.'
+  local 'ok' ('[jacdac:stop]')
+  _jd_pin = 0
+}

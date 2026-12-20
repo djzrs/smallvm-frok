@@ -1,0 +1,871 @@
+module 'AI Lens Pro' Input
+author 'Anton''s Mindstorms'
+version 1 1
+choices ail_apps 'face recognition' 'expression recognition' 'gesture recognition' 'pose recognition' 'object recognition' 'object tracking' 'ball recognition' 'card recognition' 'color recognition' 'line following' 'text recognition' 'QR and barcodes' 'self learning' 'rhythm recognition' 'main menu' camera photos settings 'file manager'
+choices ail_props x y width height id name confidence color
+choices ail_things anything 'red ball' 'blue ball' stop forward left right 'turn around' person cat dog happy sad red green blue
+choices ail_info name id confidence 'line offset' 'line angle' 'line detected' 'line direction' 'tracking lost' blinks 'mouth opens' bpm beats 'rhythm duration (ms)' 'rhythm recognized' text 'closest to center' 'all results' function connected 'WiFi connected'
+choices ail_cmds 'basic colors' 'learned colors' 'start tracking' 'stop tracking' 'learn ID' 'forget ID' 'clear text region' 'record rhythm (s)' 'analyse sound file'
+choices ail_keypoints nose 'left eye' 'right eye' 'left ear' 'right ear' 'left shoulder' 'right shoulder' 'left elbow' 'right elbow' 'left wrist' 'right wrist' 'left hip' 'right hip' 'left knee' 'right knee' 'left ankle' 'right ankle'
+choices ail_xy x y
+description 'ELECFREAKS PlanetX AI Lens Pro (EF05074) AI camera over I2C.
+
+Faces, expressions, gestures, poses, objects, balls, cards, colors, lines, text (OCR), QR and barcodes, object tracking, self learning and rhythm.
+
+How to use:
+1. AI Lens Pro init (on LMS-ESP32: expand it and use SDA 5, SCL 4)
+2. AI Lens Pro switch to ... (for example card recognition)
+3. In a loop: AI Lens Pro update, then use sees, count and "x of result 1".
+
+Results are sorted largest first. Positions are centers in a 640 x 480 image. Confidence is 0..100.
+
+micro:bit: connect to the I2C port of a PlanetX / Nezha board (P19, P20).
+
+By Anton''s Mindstorms, antonsmindstorms.com. License: GPL-3.0.
+'
+variables _ail_addr _ail_lock _ail_app _ail_results _ail_count _ail_closest _ail_blinks _ail_mouth _ail_line _ail_lost _ail_ball_flags _ail_rhythm _ail_keypoints _ail_wifi_seq _ail_app_names _ail_app_ids _ail_card_names
+
+  spec ' ' 'AI Lens Pro init' 'AI Lens Pro init : SDA pin _ SCL pin _' 'num num' 5 4
+  spec ' ' 'AI Lens Pro switch to' 'AI Lens Pro switch to _' 'menu.ail_apps' 'card recognition'
+  spec ' ' 'AI Lens Pro update' 'AI Lens Pro update'
+  spec ' ' 'AI Lens Pro light' 'AI Lens Pro light _ %' 'num' 80
+  space
+  spec 'r' 'AI Lens Pro sees' 'AI Lens Pro sees _' 'auto.ail_things' 'anything'
+  spec 'r' 'AI Lens Pro count' 'AI Lens Pro count'
+  spec 'r' 'AI Lens Pro value' 'AI Lens Pro _ of result _' 'menu.ail_props auto' 'x' 1
+  spec 'r' 'AI Lens Pro find' 'AI Lens Pro find _' 'auto.ail_things' 'stop'
+  spec 'r' 'AI Lens Pro info' 'AI Lens Pro _' 'menu.ail_info' 'name'
+  spec 'r' 'AI Lens Pro keypoint' 'AI Lens Pro pose _ _' 'menu.ail_keypoints menu.ail_xy' 'nose' 'x'
+  space
+  spec ' ' 'AI Lens Pro command' 'AI Lens Pro _ : _' 'menu.ail_cmds auto' 'learn ID' ''
+  spec ' ' 'AI Lens Pro text region' 'AI Lens Pro text region x1 _ y1 _ x2 _ y2 _' 'num num num num' 0 0 640 480
+  spec ' ' 'AI Lens Pro connect WiFi' 'AI Lens Pro connect WiFi _ password _' 'str str' 'network' 'password'
+  space
+  spec ' ' '_ail setup' '_ail setup'
+  spec 'r' '_ail i2c' '_ail i2c command _ params _ reply size _' 'num auto num' 0 '' 0
+  spec ' ' '_ail send' '_ail send app command _ payload _' 'num auto' 0 ''
+  spec 'r' '_ail read register' '_ail read register _ count _' 'num num' 100 1
+  spec 'r' '_ail read app' '_ail read app'
+  spec 'r' '_ail u16' '_ail u16 _ at _' 'auto num' '' 1
+  spec 'r' '_ail text' '_ail text _ at _ length _' 'auto num num' '' 1 0
+  spec 'r' '_ail lower' '_ail lower _' 'auto' ''
+  spec 'r' '_ail wifi' '_ail wifi message _ seq _' 'num num' -1 0
+  spec 'r' '_ail parse simple' '_ail parse simple _' 'num' 17
+  spec 'r' '_ail parse boxes' '_ail parse boxes _' 'num' 38
+  spec 'r' '_ail parse labeled' '_ail parse labeled _' 'num' 31
+  spec 'r' '_ail parse face' '_ail parse face'
+  spec 'r' '_ail parse pose' '_ail parse pose'
+  spec 'r' '_ail parse color' '_ail parse color'
+  spec 'r' '_ail parse misc' '_ail parse misc _' 'num' 33
+
+to 'AI Lens Pro command' what value {
+  comment 'basic colors / learned colors (color recognition), start / stop tracking (the object in the center), learn ID 1..30 / forget ID (0 = all) for self learning, clear text region, record rhythm (s) 1..25 seconds, analyse sound file (a .wav file on the SD card of the lens). Expand the block to give a value.'
+  '_ail setup'
+  local 'v' (argOrDefault 2 '')
+  local 'cmd' 0
+  local 'payload' ('[data:makeList]' 0)
+  if (or (what == 'basic colors') (what == 'learned colors')) {
+    if (('_ail read app') != 37) {'AI Lens Pro switch to' 'color recognition'}
+    cmd = 68
+    if (what == 'basic colors') {
+      payload = ('[data:makeList]' 1)
+    }
+  } (what == 'start tracking') {
+    _ail_lost = false
+    cmd = 71
+    comment 'box 220, 140, 420, 340 as 16-bit little-endian numbers'
+    payload = ('[data:makeList]' 1 220 0 140 0 164 1 84 1)
+  } (what == 'stop tracking') {
+    cmd = 71
+  } (what == 'learn ID') {
+    if (v == '') {v = 1}
+    if (and (v >= 1) (v <= 30)) {
+      cmd = 72
+      payload = ('[data:makeList]' 1 v)
+    }
+  } (what == 'forget ID') {
+    if (v == '') {v = 0}
+    if (and (v >= 0) (v <= 30)) {
+      cmd = 72
+      payload = ('[data:makeList]' 2 v)
+    }
+  } (what == 'clear text region') {
+    cmd = 69
+  } (what == 'record rhythm (s)') {
+    if (v == '') {v = 10}
+    '_ail send' 56 ('[data:makeList]' 3)
+    waitMillis ((maximum 1 (minimum 25 v)) * 1000)
+    cmd = 56
+    payload = ('[data:makeList]' 2)
+  } (what == 'analyse sound file') {
+    local 'bytes' ('[data:convertType]' v 'byte array')
+    if ((size bytes) > 0) {
+      '_ail send' 55 ('[data:join]' ('[data:asByteArray]' ('[data:makeList]' (size bytes))) bytes)
+      waitMillis 30
+      cmd = 58
+      payload = ('[data:makeList]' 1)
+    }
+  }
+  if (cmd > 0) {
+    '_ail send' cmd payload
+  }
+  if (cmd == 68) {
+    waitMillis 30
+  }
+}
+
+to 'AI Lens Pro connect WiFi' ssid password {
+  comment 'Connects the lens itself to WiFi, for remote file management. Waits up to 60 seconds.'
+  '_ail setup'
+  local 's' ('[data:convertType]' ssid 'byte array')
+  local 'p' ('[data:convertType]' password 'byte array')
+  _ail_wifi_seq = ((_ail_wifi_seq % 255) + 1)
+  local 'seq' _ail_wifi_seq
+  local 'payload' ('[data:join]' ('[data:asByteArray]' ('[data:makeList]' seq (size s) (size p))) s p)
+  local 'accepted' false
+  local 'tries' 0
+  repeatUntil (or accepted (tries >= 5)) {
+    '_ail send' 65 payload
+    local 'sent' (millisOp)
+    local 'waiting' true
+    repeatUntil (not waiting) {
+      local 'msg' ('_ail wifi' -1 seq)
+      if ((size msg) == 3) {
+        if ((at 1 msg) == 18) {accepted = true}
+        if (or ((at 1 msg) == 18) ((at 1 msg) == 19)) {waiting = false}
+      }
+      if (((millisOp) - sent) > 3500) {
+        waiting = false
+      }
+    }
+    tries += 1
+    if (not accepted) {
+      waitMillis 120
+    }
+  }
+  if (not accepted) {
+    sayIt 'AI Lens Pro: WiFi request not accepted'
+    return
+  }
+  local 'start' (millisOp)
+  repeatUntil (((millisOp) - start) > 60000) {
+    local 'st' ('_ail wifi' 17 0)
+    if ((size st) == 3) {
+      if (and ((at 2 st) == 4) (((at 3 st) & 4) != 0)) {return}
+      if ((at 2 st) == 5) {
+        sayIt 'AI Lens Pro: WiFi connection failed'
+        return
+      }
+    }
+    waitMillis 400
+  }
+}
+
+to 'AI Lens Pro count' {
+  comment 'How many things the lens sees (after AI Lens Pro update).'
+  '_ail setup'
+  return _ail_count
+}
+
+to 'AI Lens Pro find' what {
+  comment 'Number of the first (largest) result with this name or ID, or 0 when it is not seen. Not case sensitive.'
+  '_ail setup'
+  local 'key' ('_ail lower' what)
+  for i (size _ail_results) {
+    local 'r' (at i _ail_results)
+    if (('_ail lower' (at 6 r)) == key) {
+      return i
+    }
+    if (('[data:join]' '' (at 5 r)) == key) {
+      return i
+    }
+  }
+  return 0
+}
+
+to 'AI Lens Pro info' what {
+  comment 'Name, ID and confidence of the largest result (card, pose, object, face, ...; ID is -1 when there is none). Line following: offset (-320 left .. 320 right), angle (degrees, negative = left), detected, direction (left, center, right or none). Face recognition: blinks and mouth opens counters. Rhythm: bpm, beats, duration, recognized. Also: recognized text or QR content, the result closest to the center, all results (list of x y width height id name confidence color), the active function, and whether the lens or its WiFi is connected.'
+  '_ail setup'
+  local 'i' ('[data:find]' what ('[data:makeList]' 'line detected' 'line offset' 'line angle' 'rhythm recognized' 'bpm' 'beats' 'rhythm duration (ms)' 'tracking lost' 'blinks' 'mouth opens' 'all results' 'closest to center'))
+  if (i > 0) {
+    return (at i ('[data:join]' _ail_line _ail_rhythm ('[data:makeList]' _ail_lost _ail_blinks _ail_mouth _ail_results _ail_closest)))
+  }
+  if (and (what == 'id') ((size _ail_results) < 1)) {
+    return -1
+  }
+  if (what == 'line direction') {
+    if (not (at 1 _ail_line)) {return 'none'}
+    if ((at 3 _ail_line) < -10) {return 'left'}
+    if ((at 3 _ail_line) > 10) {return 'right'}
+    return 'center'
+  } (what == 'text') {
+    if (and (or (_ail_app == 32) (_ail_app == 39)) ((size _ail_results) > 0)) {return (at 6 (at 1 _ail_results))}
+    return ''
+  } (what == 'function') {
+    i = ('[data:find]' ('_ail read app') _ail_app_ids)
+    if (i < 1) {
+      return ''
+    }
+    return (at i _ail_app_names)
+  } (what == 'connected') {
+    return (('_ail read app') > 0)
+  } (what == 'WiFi connected') {
+    local 'st' ('_ail wifi' 17 0)
+    if ((size st) < 3) {
+      return false
+    }
+    return (and ((at 2 st) == 4) (((at 3 st) & 4) != 0))
+  }
+  comment 'name, id, confidence (or another property) of the largest result'
+  return ('AI Lens Pro value' what 1)
+}
+
+to 'AI Lens Pro init' sda scl {
+  comment 'Starts I2C and waits until the lens answers. Expand the block to choose I2C pins: SDA 5 and SCL 4 on the LMS-ESP32. Keep it collapsed on micro:bit.'
+  '_ail setup'
+  _ail_lock = 0
+  local 'sdaPin' (argOrDefault 1 -1)
+  local 'sclPin' (argOrDefault 2 -1)
+  if (and (sdaPin >= 0) (sclPin >= 0)) {
+    '[sensors:i2cSetPins]' sdaPin sclPin
+  }
+  '[sensors:i2cSetClockSpeed]' 100000
+  local 'start' (millisOp)
+  repeatUntil (((millisOp) - start) > 3000) {
+    _ail_app = ('_ail read app')
+    if (_ail_app > 0) {
+      return
+    }
+    waitMillis 50
+  }
+  sayIt 'AI Lens Pro not found. Check the cable and switch the lens on.'
+}
+
+to 'AI Lens Pro keypoint' part axis {
+  comment 'Pose recognition: x or y of a body point of the person. -1 when that point is not visible.'
+  '_ail setup'
+  local 'k' ('[data:find]' part ('[data:split]' 'nose,left eye,right eye,left ear,right ear,left shoulder,right shoulder,left elbow,right elbow,left wrist,right wrist,left hip,right hip,left knee,right knee,left ankle,right ankle' ','))
+  if (k < 1) {
+    return -1
+  }
+  local 'i' ((k * 2) - 1)
+  if (axis == 'y') {
+    i += 1
+  }
+  return (at i _ail_keypoints)
+}
+
+to 'AI Lens Pro light' level {
+  comment 'Switches the white fill light on with this brightness (5..100 %), or off with 0.'
+  '_ail setup'
+  if (level <= 0) {
+    '_ail send' 70 ('[data:makeList]' 0 0)
+  } else {
+    '_ail send' 70 ('[data:makeList]' 1 (maximum 5 (minimum 100 level)))
+  }
+}
+
+to 'AI Lens Pro sees' what {
+  comment 'True when the lens sees something with this name (stop, person, happy, red, A, 3, ...) or ID. Use anything for any result, and red ball / blue ball in ball recognition.'
+  '_ail setup'
+  if (or (what == '') (what == 'anything')) {
+    return (_ail_count > 0)
+  }
+  if (what == 'red ball') {
+    return ((_ail_ball_flags & 64) != 0)
+  }
+  if (what == 'blue ball') {
+    return ((_ail_ball_flags & 128) != 0)
+  }
+  return (('AI Lens Pro find' what) > 0)
+}
+
+to 'AI Lens Pro switch to' appName {
+  comment 'Switches the lens to a function and waits until it is active (this can take a few seconds).'
+  '_ail setup'
+  local 'id' appName
+  if (not (isType appName 'number')) {
+    local 'i' ('[data:find]' appName _ail_app_names)
+    if (i < 1) {
+      return
+    }
+    id = (at i _ail_app_ids)
+  }
+  if (('_ail read app') == id) {
+    _ail_app = id
+    return
+  }
+  repeat 4 {
+    '_ail send' id ('[data:makeList]' 0)
+    local 'start' (millisOp)
+    local 'misses' 0
+    repeatUntil (((millisOp) - start) > 6000) {
+      waitMillis 20
+      local 'now' ('_ail read app')
+      if (now == id) {
+        _ail_app = id
+        _ail_results = ('[data:makeList]')
+        _ail_count = 0
+        return
+      }
+      if (now < 0) {
+        misses += 1
+        if (misses >= 5) {
+          return
+        }
+      } else {
+        misses = 0
+      }
+    }
+    waitMillis 120
+  }
+}
+
+to 'AI Lens Pro text region' x1 y1 x2 y2 {
+  comment 'Text recognition: only read text inside this box. Use AI Lens Pro clear text region to read everywhere again.'
+  '_ail setup'
+  local 'out' ('[data:makeList]' 1)
+  local 'k' 0
+  for v ('[data:makeList]' x1 y1 x2 y2) {
+    k += 1
+    v = (maximum 0 (minimum (at k ('[data:makeList]' 480 640 480 640)) v))
+    '[data:addLast]' (v & 255) out
+    '[data:addLast]' ((v >> 8) & 255) out
+  }
+  '_ail send' 69 out
+}
+
+to 'AI Lens Pro update' {
+  comment 'Reads the latest results of the active function. Use this once in every loop, before sees, count and result blocks.'
+  '_ail setup'
+  local 'app' ('_ail read app')
+  if (app < 0) {
+    return
+  }
+  _ail_app = app
+  if (app != 30) {
+    _ail_ball_flags = 0
+  }
+  local 'r' ('[data:makeList]' 0 ('[data:makeList]'))
+  if (app == 16) {
+    r = ('_ail parse face')
+  } (app == 36) {
+    r = ('_ail parse pose')
+  } (app == 37) {
+    r = ('_ail parse color')
+  } (or (app == 17) (app == 18) (app == 32) (app == 39)) {
+    r = ('_ail parse simple' app)
+  } (or (app == 30) (app == 38)) {
+    r = ('_ail parse boxes' app)
+  } (or (app == 31) (app == 35)) {
+    r = ('_ail parse labeled' app)
+  } (or (app == 27) (app == 33) (app == 34)) {
+    r = ('_ail parse misc' app)
+  }
+  if (isType r 'list') {
+    _ail_results = (at 2 r)
+    comment 'Largest first (insertion sort on width x height).'
+    for i (size _ail_results) {
+      local 'item' (at i _ail_results)
+      local 'area' ((at 3 item) * (at 4 item))
+      local 'j' (i - 1)
+      repeatUntil (j < 1) {
+        if (((at 3 (at j _ail_results)) * (at 4 (at j _ail_results))) >= area) {
+          atPut (j + 1) _ail_results item
+          j = -1
+        } else {
+          atPut (j + 1) _ail_results (at j _ail_results)
+          j += -1
+        }
+      }
+      if (j == 0) {
+        atPut 1 _ail_results item
+      }
+    }
+    _ail_count = (maximum (at 1 r) (size _ail_results))
+    comment 'the result closest to the center of the image'
+    _ail_closest = 0
+    local 'best' 0
+    for k (size _ail_results) {
+      local 'dx' ((at 1 (at k _ail_results)) - 320)
+      local 'dy' ((at 2 (at k _ail_results)) - 240)
+      local 'dist' ((dx * dx) + (dy * dy))
+      if (or (_ail_closest == 0) (dist < best)) {
+        _ail_closest = k
+        best = dist
+      }
+    }
+  }
+}
+
+to 'AI Lens Pro value' property index {
+  comment 'A property of result number index (1 = largest), or of the first result with that name or ID. Color is an RGB color for color recognition.'
+  '_ail setup'
+  local 'n' index
+  if (not (isType index 'number')) {
+    n = ('AI Lens Pro find' index)
+  }
+  local 'i' ('[data:find]' property ('[data:makeList]' 'x' 'y' 'width' 'height' 'id' 'name' 'confidence' 'color'))
+  if (or (i < 1) (n < 1) (n > (size _ail_results))) {
+    if (property == 'name') {return ''}
+    return 0
+  }
+  return (at i (at n _ail_results))
+}
+
+to '_ail i2c' cmd params count {
+  comment 'Sends packet AA command length params crc8. With count > 0, reads count bytes plus a crc8. Returns the bytes, or an empty byte array on errors. One transaction at a time; a lock older than 200 ms is ignored.'
+  local 'n' (size params)
+  local 'pkt' ('[data:newByteArray]' (n + 4))
+  atPut 1 pkt 170
+  atPut 2 pkt cmd
+  atPut 3 pkt n
+  for i n {
+    atPut (i + 3) pkt (at i params)
+  }
+  local 'data' pkt
+  local 'len' (n + 3)
+  local 'raw' ('[data:newByteArray]' (count + 1))
+  for pass 2 {
+    comment 'CRC-8, polynomial 7: first of the packet, then of the reply'
+    local 'crc' 0
+    for i len {
+      crc = (crc ^ (at i data))
+      repeat 8 {
+        crc = (crc << 1)
+        if (crc > 255) {
+          crc = ((crc & 255) ^ 7)
+        }
+      }
+    }
+    if (pass == 1) {
+      atPut (n + 4) pkt crc
+      waitUntil (or (_ail_lock == 0) (((millisOp) - _ail_lock) > 200))
+      _ail_lock = (maximum 1 (millisOp))
+      '[sensors:i2cWrite]' _ail_addr pkt
+      waitMillis 2
+      if (count > 0) {
+        '[sensors:i2cRead]' _ail_addr raw
+      }
+      _ail_lock = 0
+      if (count < 1) {
+        return raw
+      }
+      data = raw
+      len = count
+    } (crc != (at (count + 1) raw)) {
+      return ('[data:newByteArray]' 0)
+    }
+  }
+  return ('[data:copyFromTo]' raw 1 count)
+}
+
+to '_ail lower' s {
+  s = ('[data:join]' '' s)
+  local 'out' ''
+  for i (size s) {
+    local 'c' ('[data:unicodeAt]' i s)
+    if (and (c >= 65) (c <= 90)) {
+      c = (c + 32)
+    }
+    out = ('[data:join]' out ('[data:unicodeString]' c))
+  }
+  return out
+}
+
+to '_ail parse boxes' app {
+  comment 'Balls (30) and cards (38): count, flags, then records of 10 or 8 bytes.'
+  local 'head' ('_ail read register' 100 2)
+  if ((size head) < 2) {
+    return false
+  }
+  local 'len' 8
+  local 'rc' (at 2 head)
+  if (app == 30) {
+    len = 10
+    rc = (rc & 31)
+  }
+  rc = (minimum rc (minimum (at 1 head) 16))
+  local 'raw' head
+  if (rc > 0) {
+    raw = ('_ail read register' 100 (2 + (rc * len)))
+    if ((size raw) < (2 + (rc * len))) {
+      return false
+    }
+  }
+  if (app == 30) {
+    _ail_ball_flags = (at 2 head)
+  }
+  local 'found' ('[data:makeList]')
+  for k rc {
+    local 'b' (3 + ((k - 1) * len))
+    local 'id' (at b raw)
+    local 'name' 'ball'
+    local 'w' ('_ail u16' raw (b + 6))
+    local 'h' w
+    if (app == 30) {
+      h = ('_ail u16' raw (b + 8))
+    } else {
+      name = id
+      if (id < (size _ail_card_names)) {
+        name = (at (id + 1) _ail_card_names)
+      }
+    }
+    '[data:addLast]' ('[data:makeList]' ('_ail u16' raw (b + 2)) ('_ail u16' raw (b + 4)) w h id name (minimum 100 (at (b + 1) raw)) 0) found
+  }
+  return ('[data:makeList]' (at 1 head) found)
+}
+
+to '_ail parse color' {
+  local 'head' ('_ail read register' 100 7)
+  if ((size head) < 7) {
+    return false
+  }
+  local 'found' ('[data:makeList]')
+  if ((at 1 head) == 1) {
+    comment 'basic colors: one result for the center of the image'
+    local 'n' (minimum 12 (at 7 head))
+    local 'raw' head
+    if (n > 0) {
+      raw = ('_ail read register' 100 (7 + n))
+      if ((size raw) < (7 + n)) {
+        return false
+      }
+    }
+    local 'id' (at 2 raw)
+    if (id > 0) {
+      local 'name' ('_ail text' raw 8 n)
+      if (and (name == '') (id <= 6)) {
+        name = (at id ('[data:split]' 'red,green,blue,white,black,yellow' ','))
+      }
+      local 'rgb' (((at 4 raw) << 16) | (((at 5 raw) << 8) | (at 6 raw)))
+      '[data:addLast]' ('[data:makeList]' 320 240 0 0 id name (minimum 100 (at 3 raw)) rgb) found
+    }
+    return ('[data:makeList]' (size found) found)
+  }
+  comment 'learned colors'
+  local 'rc' (minimum (at 3 head) (minimum (at 2 head) 10))
+  local 'raw' head
+  if (rc > 0) {
+    raw = ('_ail read register' 100 (3 + (rc * 27)))
+    if ((size raw) < (3 + (rc * 27))) {
+      return false
+    }
+  }
+  local 'off' 4
+  for k rc {
+    if ((off + 14) <= (size raw)) {
+      local 'n' (minimum 12 (at (off + 14) raw))
+      local 'rgb' (((at (off + 11) raw) << 16) | (((at (off + 12) raw) << 8) | (at (off + 13) raw)))
+      '[data:addLast]' ('[data:makeList]' ('_ail u16' raw (off + 3)) ('_ail u16' raw (off + 5)) ('_ail u16' raw (off + 7)) ('_ail u16' raw (off + 9)) ('_ail u16' raw off) ('_ail text' raw (off + 15) n) (minimum 100 (at (off + 2) raw)) rgb) found
+      off += (15 + n)
+    }
+  }
+  return ('[data:makeList]' (at 2 head) found)
+}
+
+to '_ail parse face' {
+  local 'head' ('_ail read register' 100 15)
+  if ((size head) < 15) {
+    return false
+  }
+  local 'n' (at 15 head)
+  local 'raw' ('_ail read register' 100 (16 + n))
+  if ((size raw) < (16 + n)) {
+    raw = ('_ail read register' 100 (15 + n))
+    if ((size raw) < (15 + n)) {
+      return false
+    }
+  }
+  local 'id' (at 2 raw)
+  if (id == 255) {
+    id = 0
+  }
+  _ail_blinks = (at 4 raw)
+  _ail_mouth = (at 5 raw)
+  local 'x1' ('_ail u16' raw 7)
+  local 'y1' ('_ail u16' raw 9)
+  local 'x2' ('_ail u16' raw 11)
+  local 'y2' ('_ail u16' raw 13)
+  local 'name' ''
+  if (and ((at 1 raw) == 1) (id > 0)) {
+    name = ('_ail text' raw 16 n)
+  }
+  local 'found' ('[data:makeList]')
+  if (and ((at 6 raw) != 0) (or (x1 != x2) (y1 != y2))) {
+    '[data:addLast]' ('[data:makeList]' ((x1 + x2) / 2) ((y1 + y2) / 2) (maximum 0 (x2 - x1)) (maximum 0 (y2 - y1)) id name (minimum 100 (at 3 raw)) 0) found
+  }
+  local 'count' (size found)
+  if ((size raw) >= (16 + n)) {
+    count = (at (16 + n) raw)
+  }
+  return ('[data:makeList]' count found)
+}
+
+to '_ail parse labeled' app {
+  comment 'Objects (31) and expressions (35): records with a box and a label. Expression records have one extra byte in front.'
+  local 's' 0
+  local 'maxLabel' 16
+  local 'maxCount' 8
+  if (app == 35) {
+    s = 1
+    maxLabel = 12
+    maxCount = 10
+  }
+  local 'head' ('_ail read register' 100 2)
+  if ((size head) < 2) {
+    return false
+  }
+  local 'rc' (minimum (at 2 head) (minimum (at 1 head) maxCount))
+  local 'raw' head
+  if (rc > 0) {
+    local 'len' (2 + (rc * ((11 + s) + maxLabel)))
+    raw = ('_ail read register' 100 len)
+    if ((size raw) < len) {
+      return false
+    }
+  }
+  local 'found' ('[data:makeList]')
+  local 'p' (3 + s)
+  for k rc {
+    if ((p + 10) <= (size raw)) {
+      local 'n' (minimum maxLabel (at (p + 10) raw))
+      local 'id' (at p raw)
+      local 'name' ('_ail text' raw (p + 11) n)
+      if (and (app == 35) (name == '') (id < 7)) {
+        name = (at (id + 1) ('[data:split]' 'angry,disgust,fear,happy,sad,surprise,neutral' ','))
+      }
+      '[data:addLast]' ('[data:makeList]' ('_ail u16' raw (p + 2)) ('_ail u16' raw (p + 4)) ('_ail u16' raw (p + 6)) ('_ail u16' raw (p + 8)) id name (minimum 100 (at (p + 1) raw)) 0) found
+      p += ((11 + s) + n)
+    }
+  }
+  return ('[data:makeList]' (at 1 head) found)
+}
+
+to '_ail parse misc' app {
+  comment 'Rhythm (27), line following (33) and object tracking (34).'
+  local 'found' ('[data:makeList]')
+  local 'raw' 0
+  if (app == 27) {
+    raw = ('_ail read register' 100 7)
+    if ((size raw) < 7) {
+      return false
+    }
+    _ail_rhythm = ('[data:makeList]' ((at 1 raw) == 1) ('_ail u16' raw 2) ('_ail u16' raw 4) (('_ail u16' raw 6) * 100))
+    return ('[data:makeList]' 0 found)
+  }
+  if (app == 33) {
+    raw = ('_ail read register' 100 20)
+    if ((size raw) < 20) {
+      return false
+    }
+    local 'detected' ((at 1 raw) != 0)
+    local 'offset' ('_ail u16' raw 15)
+    if (offset >= 32768) {
+      offset += -65536
+    }
+    local 'angle' ('_ail u16' raw 17)
+    if (angle >= 32768) {
+      angle += -65536
+    }
+    _ail_line = ('[data:makeList]' detected offset angle)
+    if detected {
+      '[data:addLast]' ('[data:makeList]' (320 + offset) 240 0 0 0 'line' 0 0) found
+    }
+    return ('[data:makeList]' (size found) found)
+  }
+  local 'head' ('_ail read register' 100 2)
+  if ((size head) < 2) {
+    return false
+  }
+  if ((at 2 head) < 1) {
+    _ail_lost = false
+    return ('[data:makeList]' 0 found)
+  }
+  raw = ('_ail read register' 100 13)
+  if ((size raw) < 13) {
+    return false
+  }
+  _ail_lost = ((at 5 raw) != 0)
+  '[data:addLast]' ('[data:makeList]' ('_ail u16' raw 6) ('_ail u16' raw 8) ('_ail u16' raw 10) ('_ail u16' raw 12) 0 'tracking' (minimum 100 (at 4 raw)) 0) found
+  return ('[data:makeList]' 1 found)
+}
+
+to '_ail parse pose' {
+  local 'head' ('_ail read register' 100 4)
+  if ((size head) < 4) {
+    return false
+  }
+  _ail_keypoints = (newList 34 -1)
+  local 'found' ('[data:makeList]')
+  if ((at 1 head) != 2) {
+    return ('[data:makeList]' 0 found)
+  }
+  local 'count' 0
+  if ((at 2 head) == 1) {
+    count = (at 3 head)
+  }
+  if ((minimum (at 4 head) count) < 1) {
+    return ('[data:makeList]' count found)
+  }
+  local 'raw' ('_ail read register' 100 108)
+  if ((size raw) < 84) {
+    return false
+  }
+  comment 'one person: id at 5, pose at 6, confidence at 7, box at 8..15, 17 keypoints (x, y) from 16; 65535 = not visible'
+  for k 34 {
+    local 'v' ('_ail u16' raw (14 + (k * 2)))
+    if (v == 65535) {
+      v = -1
+    }
+    atPut k _ail_keypoints v
+  }
+  local 'pose' (at 6 raw)
+  local 'name' ('_ail text' raw 85 (minimum 24 (at 84 raw)))
+  if (and (name == '') (pose >= 1) (pose <= 9)) {
+    name = (at pose ('[data:split]' 'standing,hand up,both hands up,squatting,bending,sitting,falling,kneeling,running' ','))
+  }
+  '[data:addLast]' ('[data:makeList]' ('_ail u16' raw 8) ('_ail u16' raw 10) ('_ail u16' raw 12) ('_ail u16' raw 14) pose name (minimum 100 (at 7 raw)) 0) found
+  return ('[data:makeList]' count found)
+}
+
+to '_ail parse simple' app {
+  comment 'Self learning (17), gesture (18), text (32), QR and barcodes (39): a header, then a label whose length is in the header.'
+  local 'i' ('[data:find]' app ('[data:makeList]' 17 18 32 39))
+  local 'headLen' (at i ('[data:makeList]' 4 13 3 14))
+  local 'raw' ('_ail read register' 100 headLen)
+  if ((size raw) < headLen) {
+    return false
+  }
+  local 'n' (at (at i ('[data:makeList]' 4 13 3 13)) raw)
+  if (n > 0) {
+    raw = ('_ail read register' 100 (headLen + n))
+    if ((size raw) < (headLen + n)) {
+      return false
+    }
+  }
+  local 'text' ('_ail text' raw (headLen + 1) n)
+  local 'found' ('[data:makeList]')
+  if (app == 18) {
+    if ((at 1 raw) != 0) {
+      if ((at 2 raw) < 1) {text = ''}
+      '[data:addLast]' ('[data:makeList]' ('_ail u16' raw 5) ('_ail u16' raw 7) ('_ail u16' raw 9) ('_ail u16' raw 11) (at 2 raw) text (minimum 100 (at 3 raw)) 0) found
+    }
+  } (app == 32) {
+    if (and ((at 1 raw) == 1) (text != '')) {'[data:addLast]' ('[data:makeList]' 0 0 0 0 0 text (minimum 100 (at 2 raw)) 0) found}
+  } (app == 39) {
+    comment 'id 1 = QR code, 2 = barcode'
+    if (and ((at 1 raw) != 0) (text != '')) {
+      '[data:addLast]' ('[data:makeList]' 0 0 0 0 (at 2 raw) text 100 0) found
+    }
+  } (and ((at 1 raw) != 0) ((at 2 raw) > 0)) {
+    '[data:addLast]' ('[data:makeList]' 0 0 0 0 (at 2 raw) text (minimum 100 (at 3 raw)) 0) found
+  }
+  return ('[data:makeList]' (size found) found)
+}
+
+to '_ail read app' {
+  comment 'Id of the active function, or -1 when the lens does not answer.'
+  '_ail setup'
+  local 'b' ('_ail read register' 0 1)
+  if ((size b) < 1) {
+    return -1
+  }
+  if (('[data:find]' (at 1 b) _ail_app_ids) < 1) {
+    return -1
+  }
+  return (at 1 b)
+}
+
+to '_ail read register' addr count {
+  comment 'Reads count bytes from a register in chunks of 10 bytes. Returns an empty byte array on errors.'
+  local 'result' ('[data:newByteArray]' 0)
+  repeatUntil ((size result) >= count) {
+    local 'a' (addr + (size result))
+    local 'n' (minimum 10 (count - (size result)))
+    local 'part' ('[data:newByteArray]' 0)
+    local 'tries' 0
+    repeatUntil (or ((size part) == n) (tries >= 3)) {
+      if (tries > 0) {waitMillis 2}
+      part = ('_ail i2c' 33 ('[data:makeList]' ((a >> 8) & 255) (a & 255) 0 n) n)
+      tries += 1
+    }
+    if ((size part) < n) {
+      return ('[data:newByteArray]' 0)
+    }
+    result = ('[data:join]' result part)
+  }
+  return result
+}
+
+to '_ail send' cmd payload {
+  comment 'Command for the active function: frame FF F9 command length payload, wrapped in I2C command 48.'
+  local 'n' (size payload)
+  local 'params' ('[data:newByteArray]' (n + 6))
+  atPut 1 params 0
+  atPut 2 params (n + 4)
+  atPut 3 params 255
+  atPut 4 params 249
+  atPut 5 params cmd
+  atPut 6 params n
+  for i n {
+    atPut (i + 6) params (at i payload)
+  }
+  local 'ignore' ('_ail i2c' 48 params 0)
+}
+
+to '_ail setup' {
+  if (_ail_addr != 96) {
+    _ail_addr = 96
+    _ail_lock = 0
+    _ail_app = 0
+    _ail_results = ('[data:makeList]')
+    _ail_count = 0
+    _ail_closest = 0
+    _ail_blinks = 0
+    _ail_mouth = 0
+    _ail_line = ('[data:makeList]' false 0 0)
+    _ail_lost = false
+    _ail_ball_flags = 0
+    _ail_rhythm = ('[data:makeList]' false 0 0 0)
+    _ail_keypoints = (newList 34 -1)
+    _ail_wifi_seq = 0
+    _ail_app_names = ('[data:split]' 'main menu,face recognition,self learning,gesture recognition,file manager,photos,camera,settings,rhythm recognition,ball recognition,object recognition,text recognition,line following,object tracking,expression recognition,pose recognition,color recognition,card recognition,QR and barcodes' ',')
+    _ail_app_ids = ('[data:split]' '1,16,17,18,19,20,21,22,27,30,31,32,33,34,35,36,37,38,39' ',' true)
+    _ail_card_names = ('[data:split]' '0,1,2,3,4,5,6,7,8,9,A,B,C,D,E,forward,turn around,left,right,stop,cat,dog,mouse,apple,pear,grapes,airplane,car,ship,pen,ruler,microbit,clock,cup,umbrella' ',')
+  }
+}
+
+to '_ail text' data i n {
+  comment 'UTF-8 text of n bytes starting at byte i.'
+  if (or (n <= 0) (((i + n) - 1) > (size data))) {
+    return ''
+  }
+  return ('[data:convertType]' ('[data:copyFromTo]' data i ((i + n) - 1)) 'string')
+}
+
+to '_ail u16' data i {
+  return ((at i data) | ((at (i + 1) data) << 8))
+}
+
+to '_ail wifi' kind seq {
+  comment 'Waits up to 650 ms for a WiFi message from the lens and acknowledges it. Returns a list: type state flags (empty on timeout). Kind 17 first asks the lens for its status.'
+  if (kind == 17) {
+    _ail_wifi_seq = ((_ail_wifi_seq % 255) + 1)
+    seq = _ail_wifi_seq
+    '_ail send' 66 ('[data:makeList]' seq)
+  }
+  local 'start' (millisOp)
+  repeatUntil (((millisOp) - start) > 650) {
+    local 'h' ('_ail read register' 16 8)
+    if ((size h) == 8) {
+      if (and ((at 1 h) == 165) ((at 2 h) == 1) ((at 3 h) != 0) ((at 4 h) == seq)) {if (or (kind < 0) ((at 3 h) == kind)) {
+        '_ail send' 67 ('[data:makeList]' (at 3 h) (at 4 h))
+        return ('[data:makeList]' (at 3 h) (at 5 h) (at 6 h))
+      }}
+    }
+    waitMillis 20
+  }
+  return ('[data:makeList]')
+}
+

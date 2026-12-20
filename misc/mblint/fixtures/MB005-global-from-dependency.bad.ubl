@@ -1,0 +1,11 @@
+module Fixture Output
+author test
+version 1 0
+depends NeoPixel
+description 'A fixture.'
+
+  spec 'r' 'fx_pin' 'fx neopixel pin'
+
+to fx_pin {
+  return _np_pinn
+}

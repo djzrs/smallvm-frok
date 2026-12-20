@@ -1,0 +1,14 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.
+See the wiki/'
+more notes
+'
+variables _fx_a _fx_b
+
+  spec ' ' 'fx_go' 'fx go'
+
+to fx_go {
+  _fx_a = 1
+}

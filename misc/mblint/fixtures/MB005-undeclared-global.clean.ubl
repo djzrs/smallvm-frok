@@ -1,0 +1,16 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+variables _fx_level
+
+  spec ' ' 'fx_set' 'fx set _' 'num' 1
+  spec 'r' 'fx_level' 'fx level'
+
+to fx_set n {
+  _fx_level = n
+}
+
+to fx_level {
+  return _fx_level
+}

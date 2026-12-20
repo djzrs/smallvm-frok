@@ -1,0 +1,15 @@
+module 'Jacdac Soil Moisture' Input
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+tags jacdac elecfreaks soil moisture sensor
+description 'The Jacdac soil moisture module (for example ELECFREAKS EF16006). Reports the moisture from 0 (dry) to 100 (wet). Number 1 is the first soil moisture sensor plugged in.'
+
+  spec 'r' 'jacdac_soilMoisture' 'Jacdac soil moisture _ (0-100)' 'num' 1
+
+to jacdac_soilMoisture n {
+  comment 'Soil moisture service 0x1d4aa3b3, reading register 0x101, a fraction (u0.16).'
+  local 'raw' ('_jd_reading' ('_jd_role' 491430835 n true))
+  if (raw == false) {return 0}
+  return (((raw * 100) + 32767) / 65535)
+}

@@ -1,0 +1,15 @@
+module 'Jacdac Reflected Light' Input
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+tags jacdac 'forward-education' line follower reflected light sensor
+description 'The Jacdac reflected light sensor (for example the Forward Education line sensor, which has three: numbers 1, 2 and 3). Reports from 0 (dark, such as a black line) to 100 (bright).'
+
+  spec 'r' 'jacdac_reflectedLight' 'Jacdac reflected light _ (0-100)' 'num' 1
+
+to jacdac_reflectedLight n {
+  comment 'Reflected light service 0x126c4cb2, reading register 0x101: a fraction (u0.16).'
+  local 'raw' ('_jd_reading' ('_jd_role' 309087410 n true))
+  if (raw == false) {return 0}
+  return (((raw * 100) + 32767) / 65535)
+}

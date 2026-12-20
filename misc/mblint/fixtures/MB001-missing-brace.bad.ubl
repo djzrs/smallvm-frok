@@ -1,0 +1,19 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+variables _fx_count
+
+  spec ' ' 'fx_one' 'fx one'
+  spec ' ' 'fx_two' 'fx two'
+
+to fx_one {
+  _fx_count += 1
+  if (_fx_count > 3) {
+    _fx_count = 0
+
+}
+
+to fx_two {
+  _fx_count = 0
+}

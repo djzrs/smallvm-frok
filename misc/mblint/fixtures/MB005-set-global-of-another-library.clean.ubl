@@ -1,0 +1,13 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+variables _sr04_last
+
+  spec 'r' 'fx_distance' 'fx distance'
+
+to fx_distance {
+  if ((random 1 2) == 1) {return _sr04_last}
+  _sr04_last = (random 1 100)
+  return _sr04_last
+}

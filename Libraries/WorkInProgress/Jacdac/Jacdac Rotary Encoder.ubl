@@ -1,0 +1,25 @@
+module 'Jacdac Rotary Encoder' Input
+author 'Sam McHardy'
+version 0 1
+depends Jacdac
+tags jacdac elecfreaks 'forward-education' encoder dial knob
+description 'The Jacdac rotary encoder module (for example the ELECFREAKS rotary encoder or the Forward Education dial button). Number 1 is the first encoder plugged in, 2 the second.
+
+The position counts clicks since the module started: up turning clockwise, down turning anticlockwise. The push button on these modules is a button: use the Jacdac Button library.'
+
+  spec 'r' 'jacdac_encoderPosition' 'Jacdac rotary encoder _ position' 'num' 1
+  spec 'r' 'jacdac_encoderClicksPerTurn' 'Jacdac rotary encoder _ clicks per turn' 'num' 1
+
+to jacdac_encoderClicksPerTurn n {
+  comment 'Register 0x180 (u16), read once from the module and then kept.'
+  local 'clicks' ('_jd_register' ('_jd_role' 284830153 n true) 384)
+  if (clicks == false) {return 0}
+  return clicks
+}
+
+to jacdac_encoderPosition n {
+  comment 'Rotary encoder service 0x10fa29c9, reading register 0x101: clicks since the module started (i32).'
+  local 'raw' ('_jd_reading' ('_jd_role' 284830153 n true))
+  if (raw == false) {return 0}
+  return raw
+}

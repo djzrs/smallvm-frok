@@ -1,0 +1,12 @@
+module Fixture Output
+author test
+version 1 0
+description 'A fixture.'
+
+  spec 'r' 'fx_clamp' 'fx clamp _' 'num' 50
+
+to fx_clamp percent {
+  level = ((percent * 255) / 100)
+  local 'level' (maximum 0 (minimum level 255))
+  return level
+}
