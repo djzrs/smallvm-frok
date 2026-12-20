@@ -54,6 +54,7 @@ class MB_Connection {
 		'ESP32 STEAMakers': ['HTTP client', 'SDCard'],
 		'STEAMakers AI': ['HTTP client', 'SDCard'],
 		'Nezha for ESP32': ['Nezha ESP32', 'Nezha ESP32 Motor', 'Nezha ESP32 Speech Recognition', 'Basic Sensors', 'TFT', 'Widgets'],
+		'handpy': ['掌控板 OLED', '掌控板mPython'],
 	};
 
 	constructor() {
@@ -1023,7 +1024,7 @@ class MB_Connection {
 		if (type == null) return false;
 		const bleBoards = [
 			'Citilab ED1', 'CoCube', 'Databot', 'Databot v3', 'M5Stack-Core', 'ESP32', 'Mbits', 'M5StickC+',
-			'M5StickC', 'M5Atom-Matrix', 'micro:STEAMakers', 'CodingBox', 'Foxbit', 'KidsIOT', 'IOT-BUS'];
+			'M5StickC', 'M5Atom-Matrix', 'micro:STEAMakers', 'CodingBox', 'Foxbit', 'KidsIOT', 'IOT-BUS', 'handpy'];
 		return bleBoards.includes(type) || type.includes('ESP');
 	}
 
@@ -1037,7 +1038,7 @@ class MB_Connection {
 			'Boardie', 'Databot', 'Databot v3', 'Mbits', 'RP2040 XRP',
 			'ESP32 STEAMakers', 'STEAMakers AI', 'micro:STEAMakers',
 			'CodingBox', 'Foxbit', 'KidsIOT', 'IOT-BUS',
-			'M5AtomS3-Lite', 'M5Atom-Lite'];
+			'M5AtomS3-Lite', 'M5Atom-Lite', 'handpy'];
 		return fsBoards.includes(type);
 	}
 

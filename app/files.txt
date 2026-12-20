@@ -39,6 +39,8 @@ Libraries/Kits and Boards/Imagina.ubl
 Libraries/Kits and Boards/MakerPort Network.ubl
 Libraries/Kits and Boards/WuKong2040.ubl
 Libraries/Kits and Boards/ShieldBit.ubl
+Libraries/Kits and Boards/掌控板 OLED.ubl
+Libraries/Kits and Boards/掌控板mPython.ubl
 Libraries/Graphics and Displays/Four Digit Display (TM1637).ubl
 Libraries/Graphics and Displays/8 Bit Graphics.ubl
 Libraries/Graphics and Displays/External Displays.ubl
@@ -390,6 +392,7 @@ precompiled/vm_kids_bits.bin
 precompiled/vm_weact_stm32.bin
 precompiled/vm_springbot.bin
 precompiled/vm_citilab-ed1.bin
+precompiled/vm_mpython.bin
 esp32/partitions.bin
 esp32/partitions2MB.bin
 esp32/boot_app0.bin

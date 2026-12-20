@@ -6765,3 +6765,7 @@ msgstr "ESP32固件网址？"
 #. Block right-click context menu
 msgid "add to library"
 msgstr "添加到库"
+
+#. Board name
+msgid "handpy"
+msgstr "掌控板"

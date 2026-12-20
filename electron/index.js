@@ -1,6 +1,7 @@
 const { app, dialog, ipcMain, BrowserWindow, Menu, MenuItem, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('fs');
+const { ensureAppLinks } = require('./app-links');
 
 app.commandLine.appendSwitch('enable-experimental-web-platform-features', true);
 app.commandLine.appendSwitch('gtk-version', '3');
@@ -190,6 +191,7 @@ app.whenReady().then(() => {
 		}
 	}
 
+	if (!app.isPackaged) ensureAppLinks();
 	createWindow();
 
 	// On OS X it's common to re-create a window in the app when the

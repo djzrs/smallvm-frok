@@ -510,6 +510,7 @@ class MB_ESPTool {
 			'Springbot Green': 'vm_springbot.bin',
 			'Springbot Gold': 'vm_springbot.bin',
 			'Mbits': 'vm_mbits.bin',
+			'handpy': 'vm_mpython.bin',
 		}[boardName] || null;
 	}
 
