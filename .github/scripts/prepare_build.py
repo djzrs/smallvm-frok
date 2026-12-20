@@ -72,8 +72,57 @@ def add_build_flags(env: str, flags) -> None:
     log(f"Added build flags {' '.join(missing)} for {env}")
 
 
+PLATFORM_PINS = {
+    "espressif32": "espressif32@7.1.3",
+    "atmelsam": "atmelsam@9.0.0",
+    "espressif8266": "espressif8266@4.2.1",
+    "nordicnrf51": "nordicnrf51@10.0.0",
+    "nordicnrf52": "nordicnrf52@11.0.0",
+    "teensy": "teensy@6.0.0",
+    "https://github.com/h2zero/platform-n-able.git": "https://github.com/h2zero/platform-n-able.git@1.2.0",
+    "https://github.com/maxgerhardt/platform-raspberrypi.git": "https://github.com/maxgerhardt/platform-raspberrypi.git@1.20.0",
+}
+
+
+def pin_unpinned_platforms() -> None:
+    """Pin floating platform dependencies to versions known to build."""
+    ini = ROOT / "platformio.ini"
+    lines = ini.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    changed = 0
+    out = []
+    for line in lines:
+        m = re.match(r"^(\s*platform\s*=\s*)([^\r\n]*?)([ \t]*)(\r?\n)?$", line)
+        if m and m.group(2) in PLATFORM_PINS:
+            eol = m.group(4) or "\n"
+            line = m.group(1) + PLATFORM_PINS[m.group(2)] + m.group(3) + eol
+            changed += 1
+        out.append(line)
+    if changed:
+        ini.write_text("".join(out), encoding="utf-8", newline="")
+        log(f"Pinned {changed} unpinned platform entries in platformio.ini")
+
+
+def fix_adafruit_bootloader_name() -> None:
+    """Use the bootloader id spelled out in newer n-able/nRF52 platforms."""
+    ini = ROOT / "platformio.ini"
+    lines = ini.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    changed = 0
+    out = []
+    for line in lines:
+        m = re.match(r"^(\s*board_bootloader\s*=\s*)adafruit([ \t]*)(\r?\n)?$", line)
+        if m:
+            line = m.group(1) + "adafruit_s140_v7" + m.group(2) + (m.group(3) or "\n")
+            changed += 1
+        out.append(line)
+    if changed:
+        ini.write_text("".join(out), encoding="utf-8", newline="")
+        log(f"Updated {changed} board_bootloader entries to adafruit_s140_v7")
+
+
 def patch_project(env: str) -> None:
     """Adjust platformio.ini before PlatformIO resolves dependencies."""
+    pin_unpinned_platforms()
+    fix_adafruit_bootloader_name()
     # The H7 STM32 core (ststm32@19.7.0) has no GPIO BRR register, which
     # recent Adafruit GFX Library releases use directly on STM32.  The last
     # version that compiles with this core is 1.11.11.  Only patch the
