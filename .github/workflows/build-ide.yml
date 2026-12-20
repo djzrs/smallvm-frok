@@ -101,6 +101,17 @@ jobs:
             fi
           done
           ls -lh out
+          case "$TARGET" in
+            linux) zipfile="out/microblocks-linux.zip" ;;
+            windows) zipfile="out/microblocks-windows.zip" ;;
+            macos) zipfile="out/microblocks-macos.zip" ;;
+          esac
+          unzip -Z1 "$zipfile" > /tmp/ide-files.txt
+          grep -q 'Kits and Boards/.*OLED\.ubl$' /tmp/ide-files.txt
+          grep -q 'Kits and Boards/.*mPython\.ubl$' /tmp/ide-files.txt
+          grep -q 'precompiled/vm_mpython\.bin$' /tmp/ide-files.txt
+          grep -q 'esp32/bootloader_dio_40m\.bin$' /tmp/ide-files.txt
+          echo "Verified shared app resources in $zipfile"
 
       - name: Upload IDE artifact
         if: success()
