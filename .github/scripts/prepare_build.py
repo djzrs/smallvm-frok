@@ -119,6 +119,42 @@ def fix_adafruit_bootloader_name() -> None:
         log(f"Updated {changed} board_bootloader entries to adafruit_s140_v7")
 
 
+def ensure_lib_ignore(env: str, libs) -> None:
+    """Make sure the given library names are listed in env's lib_ignore."""
+    ini = ROOT / "platformio.ini"
+    lines = ini.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    start, end = env_bounds(lines, env)
+    if start is None:
+        log(f"Environment {env} not found in platformio.ini")
+        return
+    section_text = "".join(lines[start:end])
+    missing = []
+    for lib in libs:
+        listed = re.search(r"(?m)^\s*" + re.escape(lib) + r"\s*$", section_text) or re.search(
+            r"(?m)^\s*lib_ignore\s*=\s*[^\r\n]*\b" + re.escape(lib) + r"\b", section_text
+        )
+        if not listed:
+            missing.append(lib)
+    if not missing:
+        log(f"lib_ignore already has {', '.join(libs)} for {env}")
+        return
+    for i in range(start + 1, end):
+        m = re.match(r"^(\s*)lib_ignore\s*=\s*(.*?)(\r?\n)?$", lines[i])
+        if not m:
+            continue
+        if m.group(2).strip():
+            body = lines[i].rstrip("\r\n")
+            lines[i] = body + " " + " ".join(missing) + (m.group(3) or "\n")
+        else:
+            lines[i + 1:i + 1] = [f"\t{lib}\n" for lib in missing]
+        ini.write_text("".join(lines), encoding="utf-8", newline="")
+        log(f"Added {', '.join(missing)} to lib_ignore for {env}")
+        return
+    lines[start + 1:start + 1] = ["lib_ignore = " + " ".join(missing) + "\n"]
+    ini.write_text("".join(lines), encoding="utf-8", newline="")
+    log(f"Added lib_ignore {', '.join(missing)} for {env}")
+
+
 def patch_project(env: str) -> None:
     """Adjust platformio.ini before PlatformIO resolves dependencies."""
     pin_unpinned_platforms()
@@ -153,6 +189,28 @@ def patch_project(env: str) -> None:
             log(f"Pinned Adafruit GFX Library@1.11.11 for {env} in platformio.ini")
         else:
             log(f"No project config patch needed for {env}")
+    elif env in ("pico-w", "pico-xrp", "xrp-2350", "pibody", "rp2350-w", "wukong2040-w"):
+        # The Pico W/BLE builds cannot use the framework Keyboard library
+        # (it needs TinyUSB HID); dev already ignores it for these envs.
+        ensure_lib_ignore(env, ["Keyboard"])
+    elif env in ("teensy40", "teensy41"):
+        # Add the pointer cast that newer Teensy GCC requires (already present
+        # on dev; stable still passes a uint32_t address directly).
+        path = ROOT / "vm" / "persist.c"
+        if not path.is_file():
+            log(f"persist.c not found; skipping Teensy cast patch for {env}")
+            return
+        text = path.read_text(encoding="utf-8", errors="replace")
+        old = "teensy4_flash_write(addr,"
+        if old in text:
+            path.write_text(
+                text.replace(old, "teensy4_flash_write((void *) addr,"),
+                encoding="utf-8",
+                newline="",
+            )
+            log(f"Added pointer casts in persist.c for {env}")
+        else:
+            log(f"persist.c casts already present for {env}")
     elif env == "xiao-samd21":
         # Seeed's XIAO_m0 variant only defines PIN_LED_RXL/PIN_LED_TXL when
         # TXRXLED_ENABLE is set; vm/ioPrims.cpp uses them for ARDUINO_SEEED_XIAO_M0.
