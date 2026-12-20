@@ -47,6 +47,11 @@
 	#define OBJSTORE_BYTES 150000 // max is 219000
 #elif defined(ARDUINO_ARCH_SAMD)
 	#define OBJSTORE_BYTES 11000
+#elif defined(ARDUINO_M5Stick_C2)
+	#define OBJSTORE_BYTES 160000
+#elif defined(ARDUINO_M5STACK_FIRE) || defined(ARDUINO_M5STACK_Core2) || \
+	defined(HALOCODE) || defined(XESGAME) || defined(DF_K10)
+	#define OBJSTORE_BYTES 200000 // allocated from PSRAM
 #elif defined(HAS_CAMERA)
 	#define OBJSTORE_BYTES 230000 // will be allocated from PSRAM
 #elif defined(NEZHA_ESP32)

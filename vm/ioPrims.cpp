@@ -22,6 +22,10 @@
 	#include "soc/soc_caps.h" // SOC_MCPWM_SUPPORTED
 #endif
 
+#if defined(COCUBE_SOCCER)
+	#include "soc/rtc_cntl_reg.h" // for brownout control
+#endif
+
 #if defined(NEZHA_ESP32)
 	#include <NezhaMicroBlocks.h>
 #endif
@@ -40,6 +44,9 @@
 #endif
 
 static void initPins(void); // forward reference
+#if defined(DF_K10)
+	void dfK10BoardInit();
+#endif
 static void initRandomSeed(void); // forward reference
 static void stopRF(); // forward reference
 static void reservePinsForPSRAM(); // forward reference
@@ -178,6 +185,9 @@ void hardwareInit() {
 	#if defined(ESP32)
 		if (hasPSRAM()) reservePinsForPSRAM();
 	#endif
+	#if defined(COCUBE_SOCCER)
+		WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); // disable brownout detector
+	#endif
 	#if defined(DATABOT_V3)
 		databotV3Init();
 	#endif
@@ -186,6 +196,17 @@ void hardwareInit() {
 		gpio_install_isr_service(0);
 	#endif
 	initPins();
+	#if defined(ARDUINO_M5Stick_C2)
+		pinMode(4, OUTPUT);
+		digitalWrite(4, HIGH); // keep the M5StickC Plus2 powered on
+	#endif
+	#if defined(M5_DIN_METER)
+		pinMode(46, OUTPUT);
+		digitalWrite(46, HIGH); // hold the DIN Meter power rail on
+	#endif
+	#if defined(DF_K10)
+		dfK10BoardInit(); // power the display before tftInit()
+	#endif
 	initRandomSeed();
 	turnOffInternalNeoPixels();
 	#ifdef ARDUINO_NRF52840_CLUE
@@ -606,7 +627,7 @@ void hardwareInit() {
 		CAP_THRESHOLD + 1, CAP_THRESHOLD, CAP_THRESHOLD,
 		CAP_THRESHOLD, CAP_THRESHOLD, CAP_THRESHOLD };
 
-#elif defined(ARDUINO_M5Stack_Core_ESP32)
+#elif defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_FIRE)
 
 	#define BOARD_TYPE "M5Stack-Core"
 	#define DIGITAL_PINS 40
@@ -631,8 +652,12 @@ void hardwareInit() {
 		1, 0, 0, 0, 1, 0, 0, 1, 1, 1,
 		1, 1, 0, 1, 0, 0, 0, 0, 0, 0};
 
-#elif defined(ARDUINO_M5Stick_Plus)
-	#define BOARD_TYPE "M5StickC+"
+#elif defined(ARDUINO_M5Stick_Plus) || defined(ARDUINO_M5Stick_C2)
+	#if defined(ARDUINO_M5Stick_C2)
+		#define BOARD_TYPE "M5StickC Plus2"
+	#else
+		#define BOARD_TYPE "M5StickC+"
+	#endif
 	#define DIGITAL_PINS 40
 	#define ANALOG_PINS 16
 	#define TOTAL_PINS 40
@@ -640,8 +665,12 @@ void hardwareInit() {
 	#define PIN_BUTTON_A 37
 	#define PIN_BUTTON_B 39
 	#define DEFAULT_TONE_PIN 2
-	#define PIN_LED 10
-	#define INVERT_USER_LED true
+	#if defined(ARDUINO_M5Stick_C2)
+		#define PIN_LED 19
+	#else
+		#define PIN_LED 10
+		#define INVERT_USER_LED true
+	#endif
 	static char reservedPin[TOTAL_PINS] = {
 		0, 1, 0, 1, 1, 1, 1, 1, 1, 0,
 		0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
@@ -766,6 +795,22 @@ void hardwareInit() {
 		0, 1, 0, 1, 0, 1, 1, 1, 1, 1,
 		1, 1, 0, 0, 0, 1, 0, 0, 0, 0,
 		1, 0, 0, 0, 1, 0, 0, 0, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+
+#elif defined(COCUBE_SOCCER)
+	#define BOARD_TYPE "CoCube_Soccer"
+	#define DIGITAL_PINS 40
+	#define ANALOG_PINS 16
+	#define TOTAL_PINS 40
+	static const int analogPin[] = {};
+	#define DEFAULT_TONE_PIN 9
+	#define PIN_LED -1
+	#define PIN_BUTTON_A 38
+	#define PIN_BUTTON_B 37
+	static char reservedPin[TOTAL_PINS] = {
+		0, 1, 0, 1, 0, 1, 1, 1, 1, 0,
+		0, 1, 1, 0, 0, 1, 1, 1, 0, 0,
+		1, 1, 1, 0, 1, 0, 0, 0, 1, 1,
 		1, 1, 0, 0, 0, 0, 0, 0, 0, 0};
 
 #elif defined(COCUBE)
@@ -1131,6 +1176,149 @@ void hardwareInit() {
 		1, 1, 1, 1, 1, 1, 1, 1, 1, 0,
 		1, 1, 0, 0, 0, 0, 0, 0, 0};
 
+#elif defined(FUTURE_LITE)
+	#define BOARD_TYPE "FUTURE-LITE"
+	#define DIGITAL_PINS 49
+	#define ANALOG_PINS 20
+	#define TOTAL_PINS 49
+	static const int analogPin[] = {};
+	#define PIN_LED 10
+	#define PIN_BUTTON_A 15
+	#define PIN_BUTTON_B 16
+	#define DEFAULT_TONE_PIN 8
+	#undef BUTTON_PRESSED
+	#define BUTTON_PRESSED HIGH
+	// See https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/gpio.html
+	// strapping pins 0 (Boot), 3 (JTAG), 45 (VSPI), 46 (LOG)
+	// SPI (26-32); also 33-37 on boards with Octal SPI Flash PSRAM
+	// USB pins: 19 (USB D-), 20 (USB D+)
+	// also possibly: 39-42 (JTAG pins)
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+		0, 0, 0, 1, 1, 0, 0, 0, 0};
+
+#elif defined(TX_FT_BOX)
+	#define BOARD_TYPE "TX_FT_BOX"
+	#define DIGITAL_PINS 49
+	#define ANALOG_PINS 20
+	#define TOTAL_PINS 49
+	static const int analogPin[] = {};
+	#define PIN_LED -1
+	#define PIN_BUTTON_A 21
+	#define PIN_BUTTON_B 0
+	#define DEFAULT_TONE_PIN 26
+	// #undef BUTTON_PRESSED
+	// #define BUTTON_PRESSED HIGH
+	// See https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/gpio.html
+	// strapping pins 0 (Boot), 3 (JTAG), 45 (VSPI), 46 (LOG)
+	// SPI (26-32); also 33-37 on boards with Octal SPI Flash PSRAM
+	// USB pins: 19 (USB D-), 20 (USB D+)
+	// also possibly: 39-42 (JTAG pins)
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 1, 1, 1, 1, 0, 1, 1, 1,
+		1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+#elif defined(M5_ATOMS3LITE)
+	#define BOARD_TYPE "M5-AtomS3Lite"
+	#define DIGITAL_PINS 49
+	#define ANALOG_PINS 20
+	#define TOTAL_PINS 49
+	static const int analogPin[] = {};
+	#define PIN_LED 35
+	#define PIN_BUTTON_A 41
+
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+		0, 0, 0, 1, 1, 0, 0, 0, 0};
+
+#elif defined(M5_ATOMS3)
+	#define BOARD_TYPE "M5-AtomS3"
+	#define DIGITAL_PINS 49
+	#define ANALOG_PINS 20
+	#define TOTAL_PINS 49
+	static const int analogPin[] = {};
+	#define PIN_LED -1
+	#define PIN_BUTTON_A 41
+
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+		0, 0, 0, 1, 1, 0, 0, 0, 0};
+
+#elif defined(M5_CARDPUTER)
+	#define BOARD_TYPE "M5-CARDPUTER"
+	#define DIGITAL_PINS 49
+	#define ANALOG_PINS 20
+	#define TOTAL_PINS 49
+	#define DEFAULT_TONE_PIN 42
+	static const int analogPin[] = {};
+	#ifdef LED_BUILTIN
+		#define PIN_LED LED_BUILTIN
+	#elif !defined(PIN_LED)
+		#define PIN_LED -1
+	#endif
+	#if !defined(PIN_BUTTON_A)
+		#if defined(KEY_BUILTIN)
+			#define PIN_BUTTON_A KEY_BUILTIN
+		#else
+			#define PIN_BUTTON_A 0
+		#endif
+	#endif
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+		0, 0, 0, 1, 1, 0, 0, 0, 0};
+
+#elif defined(M5_DIN_METER)
+	#define BOARD_TYPE "M5_DIN_METER"
+	#define DIGITAL_PINS 49
+	#define ANALOG_PINS 20
+	#define TOTAL_PINS 49
+	static const int analogPin[] = {};
+	#define DEFAULT_TONE_PIN 3
+	#ifdef LED_BUILTIN
+		#define PIN_LED LED_BUILTIN
+	#elif !defined(PIN_LED)
+		#define PIN_LED -1
+	#endif
+	#define PIN_BUTTON_A 42
+	#undef BUTTON_PRESSED
+	#define BUTTON_PRESSED HIGH
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+		0, 0, 0, 1, 1, 0, 0, 0, 0};
+
+#elif defined(DF_K10)
+	#define BOARD_TYPE "DF-K10"
+	#define DIGITAL_PINS 49
+	#define ANALOG_PINS 20
+	#define TOTAL_PINS 49
+	#define PIN_LED -1
+	static const int analogPin[] = {};
+	// TFT, I2S speaker, and I2C expander pins are unavailable to user programs.
+	static const char reservedPin[TOTAL_PINS] = {
+		1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 1, 1, 1, 0, 0, 0, 0, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 0,
+		0, 0, 0, 0, 0, 1, 0, 1, 1};
+
 #elif defined(ESP32_S3)
 	#define BOARD_TYPE "ESP32-S3"
 	#define DIGITAL_PINS 49
@@ -1161,6 +1349,55 @@ void hardwareInit() {
 		1, 0, 1, 1, 1, 1, 1, 1, 1, 1,
 		1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
 		0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+#elif defined(AIRM2MC3)
+//合宙ESP32C3
+	#define BOARD_TYPE "ESP32-C3"
+	#define DIGITAL_PINS 20
+	#define ANALOG_PINS 6
+	#define TOTAL_PINS 20
+	static const int analogPin[] = {};
+	#ifdef LED_BUILTIN
+		#define PIN_LED LED_BUILTIN
+	#elif !defined(PIN_LED)
+		#define PIN_LED 12
+	#endif
+	#if !defined(PIN_BUTTON_A)
+		#if defined(KEY_BUILTIN)
+			#define PIN_BUTTON_A KEY_BUILTIN
+		#else
+			#define PIN_BUTTON_A 9
+		#endif
+	#endif
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 1, 1, 1, 1, 0, 0};
+
+#elif defined(GRAPEBIT)
+	#define BOARD_TYPE "Grapebit"
+	#define DIGITAL_PINS 21
+	#define ANALOG_PINS 6
+	#define TOTAL_PINS 21
+	// reserved pins
+	#define PAD1 2
+	#define PAD2 0
+	#define PIN_BUTTON_A 21
+	#define PIN_BUTTON_B 9
+	#define MOTOR1 1
+	#define MOTOR2 4
+	#define NEOPIXEL 10
+	#define PIN_LED NEOPIXEL
+	#define DEFAULT_TONE_PIN 3
+
+	#define I2C_SDA 6
+	#define I2C_SCL 7
+
+	static const int analogPin[] = {0, 2};
+
+
+	static char reservedPin[TOTAL_PINS] = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 1, 1, 1, 1, 0, 0};
 
 #elif defined(ESP32_C3)
 	#define BOARD_TYPE "ESP32-C3"
@@ -1218,6 +1455,75 @@ void hardwareInit() {
 		1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 0, 0, 1, 0, 0, 0, 1, 1,
 		1, 1, 0, 0, 0, 0, 0, 1, 1, 0};
+
+#elif defined(COCOROBO)
+	#define BOARD_TYPE "cocorobo"
+	#define DIGITAL_PINS 40
+	#define ANALOG_PINS 16
+	#define TOTAL_PINS 40
+	static const int analogPin[] = {};
+	#define PIN_LED 14
+	#define PIN_BUTTON_A 34
+	#define PIN_BUTTON_B 35
+	#define DEFAULT_TONE_PIN 26
+	static char reservedPin[TOTAL_PINS] = {
+		0, 1, 0, 1, 0, 0, 1, 1, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 0, 1, 0, 0, 0, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 1, 1, 0};
+
+#elif defined(LUWU_CYKEBOT)
+	#define BOARD_TYPE "CykeBot"
+	#define DIGITAL_PINS 40
+	#define ANALOG_PINS 16
+	#define TOTAL_PINS 40
+	static const int analogPin[] = {};
+	#define PIN_LED -1
+	#define PIN_BUTTON_A 35
+	#define PIN_BUTTON_B 34
+	#define DEFAULT_TONE_PIN 4
+	#undef BUTTON_PRESSED
+	#define BUTTON_PRESSED HIGH
+	static char reservedPin[TOTAL_PINS] = {
+		0, 1, 0, 1, 0, 0, 1, 1, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 0, 1, 0, 0, 0, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 1, 1, 0};
+
+#elif defined(MINGBAI)
+	#define BOARD_TYPE "mingbai"
+	#define DIGITAL_PINS 40
+	#define ANALOG_PINS 16
+	#define TOTAL_PINS 40
+	static const int analogPin[] = {};
+	#define PIN_LED 13
+	#define PIN_BUTTON_A 35
+	#define PIN_BUTTON_B 36
+	#define DEFAULT_TONE_PIN 32
+	static char reservedPin[TOTAL_PINS] = {
+		0, 1, 0, 1, 0, 0, 1, 1, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 0, 1, 0, 0, 0, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 1, 1, 0};
+
+//学而思游戏机
+
+#elif defined(XESGAME)
+	#define BOARD_TYPE "xesgame"
+	#define DIGITAL_PINS 40
+	#define ANALOG_PINS 16
+	#define TOTAL_PINS 40
+	static const int analogPin[] = {};
+	#define PIN_LED -1
+	#define PIN_BUTTON_A 34
+	#define PIN_BUTTON_B 12
+	#define DEFAULT_TONE_PIN 14
+	static char reservedPin[TOTAL_PINS] = {
+		0, 1, 0, 1, 0, 0, 1, 1, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 0, 1, 0, 0, 0, 1, 1,
+		1, 1, 0, 0, 0, 0, 0, 1, 1, 0};
+//学而思游戏机
 
 #elif defined(ARDUINO_ARCH_ESP32)
 	#if defined(ESP32STEAMakers)
@@ -1703,6 +2009,23 @@ static void initPins(void) {
 	for (int i = 0; i < TOTAL_PINS; i++) {
 		currentMode[i] = MODE_NOT_SET;
 	}
+	#if defined(M5_DIN_METER)
+		reservedPin[4] = reservedPin[5] = reservedPin[6] = 1;
+		reservedPin[7] = reservedPin[8] = reservedPin[9] = 1;
+		reservedPin[11] = reservedPin[12] = 1;
+		reservedPin[40] = reservedPin[41] = reservedPin[42] = 1;
+		reservedPin[46] = 1;
+	#endif
+	#if defined(M5_CARDPUTER)
+		reservedPin[3] = reservedPin[5] = 1; // speaker and display CS
+		for (int pin = 8; pin <= 13; pin++) reservedPin[pin] = 1; // keyboard matrix
+		reservedPin[35] = reservedPin[36] = reservedPin[38] = 1; // TFT and backlight
+		reservedPin[42] = reservedPin[43] = reservedPin[46] = 1; // speaker and microphone
+	#endif
+	#if defined(XESGAME)
+		reservedPin[4] = reservedPin[5] = 1; // TFT DC and CS
+		reservedPin[18] = reservedPin[23] = 1; // TFT clock and MOSI
+	#endif
 
 	#if defined(XRP)
 		// Fixes the problem with "when ButtonA" scripts being trigged on startup
@@ -1713,6 +2036,12 @@ static void initPins(void) {
 	#ifdef ARDUINO_NRF52_PRIMO
 		pinMode(USER1_BUTTON, INPUT);
 		pinMode(BUZZER, OUTPUT);
+	#endif
+
+	#ifdef COCOROBO
+		pinMode(5, OUTPUT);
+		pinMode(14, OUTPUT);
+		pinMode(15, OUTPUT);
 	#endif
 
 	#ifdef ARDUINO_CITILAB_ED1
@@ -2301,6 +2630,11 @@ void primSetUserLED(OBJ *args) {
 		} else {
 			primMBUnplot(2, coords);
 		}
+	#elif defined(ARDUINO_CITILAB_ED1) || defined(ARDUINO_M5Stack_Core_ESP32) || \
+		defined(ARDUINO_M5STACK_Core2) || defined(TTGO_DISPLAY) || defined(COCUBE) || \
+		defined(BUILT_IN_DISPLAY) || defined(ARDUINO_M5STACK_FIRE) || \
+		defined(M5_CARDPUTER) || defined(FUTURE_LITE) || defined(COCUBE_SOCCER) || defined(XESGAME)
+		tftSetHugePixel(3, 1, (trueObj == args[0]));
 	#else
 		if (useTFT) {
 			tftSetHugePixel(3, 1, (trueObj == args[0]));

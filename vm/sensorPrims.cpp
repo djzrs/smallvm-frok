@@ -53,7 +53,32 @@
 #elif defined(COCUBE)
 	#define PIN_WIRE_SCL 22
 	#define PIN_WIRE_SDA 21
-#elif defined(M5Atom_Matrix) || defined(M5Atom_Lite)
+#elif defined(XESGAME)
+	#define PIN_WIRE_SCL 15
+	#define PIN_WIRE_SDA 21
+#elif defined(ARDUINO_M5Stick_C2)
+	#define PIN_WIRE_SCL 33
+	#define PIN_WIRE_SDA 32
+#elif defined(HALOCODE) || defined(LUWU_CYKEBOT)
+	#define PIN_WIRE_SCL 18
+	#define PIN_WIRE_SDA 19
+#elif defined(FUTURE_LITE) || defined(M5_CARDPUTER) || defined(M5_DIN_METER) || \
+	defined(M5_ATOMS3LITE) || defined(M5_ATOMS3)
+	#define PIN_WIRE_SCL 1
+	#define PIN_WIRE_SDA 2
+#elif defined(TX_FT_BOX)
+	#define PIN_WIRE_SCL 40
+	#define PIN_WIRE_SDA 39
+#elif defined(CHAONENG)
+	#define PIN_WIRE_SCL 25
+	#define PIN_WIRE_SDA 26
+#elif defined(GRAPEBIT)
+	#define PIN_WIRE_SCL 7
+	#define PIN_WIRE_SDA 6
+#elif defined(DF_K10)
+	#define PIN_WIRE_SCL I2C_SCL_PIN
+	#define PIN_WIRE_SDA I2C_SDA_PIN
+#elif defined(M5Atom_Matrix) || defined(M5Atom_Lite) || defined(ARDUINO_M5Atom_Lite_ESP32)
 	#define PIN_WIRE_SCL 21
 	#define PIN_WIRE_SDA 25
 #elif defined(M5Stick_S3)
@@ -1047,10 +1072,11 @@ static int readTemperature() {
 	return 25 + (temp >> shift);
 }
 
-#elif defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5Stick_C) || \
+#elif defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_FIRE) || \
+	defined(ARDUINO_M5Stick_C) || defined(ARDUINO_M5Stick_C2) || \
 	defined(M5Atom_Matrix) || defined(ARDUINO_M5STACK_Core2) || defined(M5Atom_S3_TFT)
 
-#if defined(ARDUINO_M5Stack_Core_ESP32) || defined(M5Atom_Matrix)
+#if defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_FIRE) || defined(M5Atom_Matrix)
 	#define Wire1 Wire
 #endif
 
@@ -1160,6 +1186,8 @@ static void startAccelerometer() {
 		Wire1.begin(25, 21);
 	#elif defined(M5Atom_S3_TFT)
 		Wire1.begin(38, 39);
+	#elif defined(ARDUINO_M5Stick_C2)
+		Wire1.begin(21, 22);
 	#else
 		Wire1.begin(); // use internal I2C bus with default pins
 	#endif
@@ -1196,7 +1224,7 @@ static int readAcceleration(int registerID) {
 
 	int sign = 1;
 	int val = 0;
-	#if defined(ARDUINO_M5Stick_C)
+	#if defined(ARDUINO_M5Stick_C) || defined(ARDUINO_M5Stick_C2)
 		if (1 == registerID) val = readAccelReg(61);
 		if (3 == registerID) val = readAccelReg(59);
 	#elif defined(M5Atom_Matrix)
@@ -1709,6 +1737,314 @@ static int mpyMagneticField() {
 		return (int) ((labs(dx) + labs(dy) + labs(dz)) / 16); // 0.0625 mG per LSB
 	}
 	return 0;
+}
+
+#elif defined(XESGAME)
+
+#define MPU6050 0x68
+#define MPU6050_ACCEL_XOUT_H 59
+#define MPU6050_PWR_MGMT_1 107
+
+static uint8 mpuData[6];
+
+static void mpu6050readData() {
+	if (!accelStarted) {
+		if (!wireStarted) startWire();
+		if (!wireStarted) return;
+
+		writeI2CReg(MPU6050, MPU6050_PWR_MGMT_1, 1); // use x-gyro clock
+		delay(1); // xxx 10 works
+		accelStarted = true;
+	}
+
+	// Request accelerometer data
+	Wire.beginTransmission(MPU6050);
+	Wire.write(MPU6050_ACCEL_XOUT_H);
+	Wire.endTransmission();
+
+	// Read data
+	int count = sizeof(mpuData);
+	Wire.requestFrom(MPU6050, count);
+
+	for (int i = 0; i < count; i++) {
+		if (!Wire.available()) break; /* no more data */;
+		mpuData[i] = Wire.read();
+	}
+}
+
+static int readAcceleration(int registerID) {
+	mpu6050readData();
+
+	int val = 0;
+	if (3 == registerID) val = fix16bitSign((mpuData[0] << 8) | mpuData[1]); // y-axis
+	if (1 == registerID) val =  -fix16bitSign((mpuData[2] << 8) | mpuData[3]); // x-axis
+	if (5 == registerID) val =  -fix16bitSign((mpuData[4] << 8) | mpuData[5]); // z-axis
+
+	return (100 * val) >> 14;
+}
+
+static void setAccelRange(int range) {
+	// Range is 0, 1, 2, or 3 for +/- 2, 4, 8, or 16 g.
+	// See MPU-9250 Register Map and Descriptions, ACCEL_CONFIG, pg. 14.
+
+	if ((range < 0) || (range > 3)) return; // out of range
+	writeI2CReg(MPU6050, 0x1C, (range << 3));
+}
+
+static int readTemperature() {
+	setPinMode(39, INPUT);
+	// 常温下热敏电阻的阻值
+	const float nominalResistance = 10000;
+	// 常温（25°C）下的温度
+	const float nominalTemperature = 25.0;
+	// 热敏电阻的B值
+	const float bCoefficient = 3950;
+	// 串联电阻值
+	const float seriesResistor = 10000;
+	// ADC最大值
+	const int adcMaxValue = 4095;
+	// Arduino的参考电压
+	const float referenceVoltage = 3.3;
+	// 读取热敏电阻的ADC值
+	int adcValue = analogRead(39);
+	// 计算热敏电阻的电压
+	float voltage = (adcValue / (float)adcMaxValue) * referenceVoltage;
+	// 计算热敏电阻的阻值
+	float resistance = (seriesResistor * (referenceVoltage / voltage - 1.0));
+	// 计算温度（使用Steinhart-Hart方程）
+	float steinhart;
+	steinhart = resistance / nominalResistance;              // (R/Ro)
+	steinhart = log(steinhart);                              // ln(R/Ro)
+	steinhart /= bCoefficient;                               // 1/B * ln(R/Ro)
+	steinhart += 1.0 / (nominalTemperature + 273.15);        // + (1/To)
+	steinhart = 1.0 / steinhart;                             // Invert
+	steinhart -= 273.15;                                     // convert to Celsius
+
+	return (steinhart);
+}
+//学而思游戏机
+
+
+#elif defined(COCOROBO)
+
+#define MPU6050 0x68
+#define MPU6050_ACCEL_XOUT_H 59
+#define MPU6050_PWR_MGMT_1 107
+
+static uint8 mpuData[6];
+
+static void mpu6050readData() {
+	if (!accelStarted) {
+		if (!wireStarted) startWire();
+		if (!wireStarted) return;
+
+		writeI2CReg(MPU6050, MPU6050_PWR_MGMT_1, 1); // use x-gyro clock
+		delay(1); // xxx 10 works
+		accelStarted = true;
+	}
+
+	// Request accelerometer data
+	Wire.beginTransmission(MPU6050);
+	Wire.write(MPU6050_ACCEL_XOUT_H);
+	Wire.endTransmission();
+
+	// Read data
+	int count = sizeof(mpuData);
+	Wire.requestFrom(MPU6050, count);
+
+	for (int i = 0; i < count; i++) {
+		if (!Wire.available()) break; /* no more data */;
+		mpuData[i] = Wire.read();
+	}
+}
+
+static int readAcceleration(int registerID) {
+	mpu6050readData();
+
+	int val = 0;
+	if (1 == registerID) val = -fix16bitSign((mpuData[0] << 8) | mpuData[1]); // x-axis
+	if (3 == registerID) val =  fix16bitSign((mpuData[2] << 8) | mpuData[3]); // y-axis
+	if (5 == registerID) val =  fix16bitSign((mpuData[4] << 8) | mpuData[5]); // z-axis
+
+	return (100 * val) >> 14;
+}
+
+static void setAccelRange(int range) {
+	// Range is 0, 1, 2, or 3 for +/- 2, 4, 8, or 16 g.
+	// See MPU-9250 Register Map and Descriptions, ACCEL_CONFIG, pg. 14.
+
+	if ((range < 0) || (range > 3)) return; // out of range
+	writeI2CReg(MPU6050, 0x1C, (range << 3));
+}
+
+#define AHT_ADDR 0x38
+#define AHT10_START_MEASURMENT_CMD 0xAC
+#define AHT10_DATA_MEASURMENT_CMD  0x33
+#define AHT10_DATA_NOP             0x00
+
+static uint8 ahtData[6];
+
+static int readTemperature() {
+
+	Wire1.begin(32, 33);
+	Wire1.setClock(400000);
+	delay(5);
+	Wire1.beginTransmission(AHT_ADDR);
+	Wire1.write(AHT10_START_MEASURMENT_CMD);
+	Wire1.write(AHT10_DATA_MEASURMENT_CMD);
+	Wire1.write(AHT10_DATA_NOP);
+	Wire1.endTransmission();
+
+	int count = sizeof(ahtData);
+	Wire1.requestFrom(AHT_ADDR, count);
+	for (int i = 0; i < count; i++) {
+		if (!Wire1.available()) break; /* no more data */;
+		ahtData[i] = Wire1.read();
+	}
+
+	uint32_t tdata = ahtData[3] & 0x0F;
+	tdata <<= 8;
+	tdata |= ahtData[4];
+	tdata <<= 8;
+	tdata |= ahtData[5];
+	return (tdata * 191 / 1000000 - 50 );
+}
+
+static int readHumidity() {
+
+	Wire1.begin(32, 33);
+	Wire1.setClock(400000);
+	delay(5);
+	Wire1.beginTransmission(AHT_ADDR);
+	Wire1.write(AHT10_START_MEASURMENT_CMD);
+	Wire1.write(AHT10_DATA_MEASURMENT_CMD);
+	Wire1.write(AHT10_DATA_NOP);
+	Wire1.endTransmission();
+
+	int count = sizeof(ahtData);
+	Wire1.requestFrom(AHT_ADDR, count);
+	for (int i = 0; i < count; i++) {
+		if (!Wire1.available()) break; /* no more data */;
+		ahtData[i] = Wire1.read();
+	}
+
+	uint32_t tdata = ahtData[1];
+	tdata <<= 8;
+	tdata |= ahtData[2];
+	tdata <<= 4;
+	tdata |= ahtData[3] >> 4;
+	return (tdata * 95 / 1000000);
+}
+static OBJ primHumidity(int argCount, OBJ *args) {
+	return int2obj(readHumidity());
+}
+
+
+#elif defined(MINGBAI)
+static uint8 accelData[6];
+
+#define QMI8658_I2C_ADDR 106
+
+static void startAccelerometer() {
+	writeI2CReg(QMI8658_I2C_ADDR, 0x60, 0x01);
+	delayMicroseconds(20);
+	writeI2CReg(QMI8658_I2C_ADDR, 0x02, 0x60);
+	writeI2CReg(QMI8658_I2C_ADDR, 0x08, 0x03);
+	writeI2CReg(QMI8658_I2C_ADDR, 0x03, 0x1c);
+	writeI2CReg(QMI8658_I2C_ADDR, 0x04, 0x40);
+	writeI2CReg(QMI8658_I2C_ADDR, 0x06, 0x55);
+	readI2CReg(QMI8658_I2C_ADDR, 0x00);
+	writeI2CReg(QMI8658_I2C_ADDR, 0x03, (readI2CReg(QMI8658_I2C_ADDR, 0x03) & 0x8f));
+	delay(100);
+	accelStarted = true;
+}
+static void accelreadData() {
+	if (!accelStarted) {
+		startAccelerometer();
+	}
+	// Request accelerometer data
+	Wire.beginTransmission(QMI8658_I2C_ADDR);
+	Wire.write(0x35);
+	Wire.endTransmission();
+
+	// Read data
+	int count = sizeof(accelData);
+	Wire.requestFrom(QMI8658_I2C_ADDR, count);
+
+	for (int i = 0; i < count; i++) {
+		if (!Wire.available()) break; /* no more data */;
+		accelData[i] = Wire.read();
+	}
+
+}
+
+static int readAcceleration(int registerID) {
+	accelreadData();
+
+	int val = 0;
+	if (1 == registerID) val = - fix16bitSign((accelData[3] << 8) | accelData[2]);  // x-axis
+	if (3 == registerID) val =   fix16bitSign((accelData[1] << 8) | accelData[0]);  // y-axis
+	if (5 == registerID) val = - fix16bitSign((accelData[5] << 8) | accelData[4]);  // z-axis
+
+	return (100 * val) >> 14;
+}
+
+#define AHT_ADDR 0x38
+enum registers
+{
+    sfe_aht20_reg_reset = 0xBA,
+    sfe_aht20_reg_initialize = 0xBE,
+    sfe_aht20_reg_measure = 0xAC,
+};
+static int readTemperature() {
+	if (!wireStarted) startWire();
+	if (!wireStarted) return 0;
+
+	Wire.requestFrom(AHT_ADDR, (uint8_t)1);
+    if (Wire.available()){
+		uint8_t statusByte = Wire.read();
+		if(!(statusByte & (1 << 3))){
+			//initialize
+			//Send 0xBE0800
+			Wire.beginTransmission(AHT_ADDR);
+			Wire.write(sfe_aht20_reg_initialize);
+			Wire.write(0x08);
+			Wire.write(0x00);
+			Wire.endTransmission();
+			delay(75);
+		}
+	}
+	//Immediately trigger a measurement. Send 0xAC3300
+	Wire.beginTransmission(AHT_ADDR);
+    Wire.write(sfe_aht20_reg_measure);
+    Wire.write(0x33);
+    Wire.write(0x00);
+	Wire.endTransmission();
+	delay(50);
+	if (Wire.requestFrom(AHT_ADDR, 6) > 0)
+	{
+		Wire.read(); // Read and discard state
+		uint32_t incoming = 0;
+		incoming |= (uint32_t)Wire.read() << (8 * 2);
+		incoming |= (uint32_t)Wire.read() << (8 * 1);
+		uint8_t midByte = Wire.read();
+		incoming |= midByte;// humidity data not use
+
+		uint32_t tdata = midByte;
+		tdata <<= 8;
+		tdata |=Wire.read();
+		tdata <<= 8;
+		tdata |=Wire.read();
+		//Need to get rid of data in bits > 20
+		tdata = tdata & (~(0xFFF00000));
+		return (tdata * 191 / 1000000 - 50 );
+	}
+	return 0;
+}
+
+static void setAccelRange(int range) {
+	//not apply this method
+	return;
 }
 
 #elif defined(DATABOT)
@@ -2490,6 +2826,12 @@ static void setAccelRange(int range) {
 	nezhaMB_SetAccelerometerRange(range);
 }
 
+#elif defined(EXTERNAL_ACCELEROMETER)
+// Vendor-specific boards implement these functions in a board source file.
+extern int readAcceleration(int reg);
+extern int readTemperature();
+extern void setAccelRange(int range);
+
 #else // stubs for non-micro:bit boards
 
 static int readAcceleration(int reg) { return 0; }
@@ -2498,13 +2840,94 @@ static void setAccelRange(int range) { }
 
 #endif // micro:bit primitve support
 
+#if defined(BM8563_RTC)
+
+#define RTC8563_ADDR 0x51
+
+static uint8_t bcd2ToByte(uint8_t value) {
+	return (((value & 0xF0) >> 4) * 10) + (value & 0x0F);
+}
+
+static uint8_t byteToBcd2(uint8_t value) {
+	return ((value / 10) << 4) | (value % 10);
+}
+
+static void startBM8563() {
+	#if defined(M5_DIN_METER)
+		Wire1.begin(11, 12);
+	#else
+		Wire1.begin(21, 22);
+	#endif
+	Wire1.setClock(400000);
+}
+
+static OBJ primRTCSetDate(int argCount, OBJ *args) {
+	startBM8563();
+	Wire1.beginTransmission(RTC8563_ADDR);
+	Wire1.write(0x05);
+	Wire1.write(byteToBcd2(obj2int(args[2])));
+	Wire1.write(byteToBcd2(obj2int(args[3])));
+	Wire1.write(byteToBcd2(obj2int(args[1])));
+	Wire1.write(byteToBcd2(obj2int(args[0]) % 100));
+	Wire1.endTransmission();
+	return falseObj;
+}
+
+static OBJ primRTCSetTime(int argCount, OBJ *args) {
+	startBM8563();
+	Wire1.beginTransmission(RTC8563_ADDR);
+	Wire1.write(0x02);
+	Wire1.write(byteToBcd2(obj2int(args[2])));
+	Wire1.write(byteToBcd2(obj2int(args[1])));
+	Wire1.write(byteToBcd2(obj2int(args[0])));
+	Wire1.endTransmission();
+	return falseObj;
+}
+
+static OBJ primRTCReadDate(int argCount, OBJ *args) {
+	OBJ result = newObj(ListType, 5, zeroObj);
+	if (!result) return falseObj;
+	uint8_t buf[4] = {0};
+	startBM8563();
+	Wire1.beginTransmission(RTC8563_ADDR);
+	Wire1.write(0x05);
+	Wire1.endTransmission();
+	Wire1.requestFrom(RTC8563_ADDR, 4);
+	for (int i = 0; i < 4; i++) buf[i] = Wire1.available() ? Wire1.read() : 0;
+	FIELD(result, 0) = int2obj(4);
+	FIELD(result, 1) = int2obj(2000 + bcd2ToByte(buf[3]));
+	FIELD(result, 2) = int2obj(bcd2ToByte(buf[2] & 0x1F));
+	FIELD(result, 3) = int2obj(bcd2ToByte(buf[0] & 0x3F));
+	FIELD(result, 4) = int2obj(bcd2ToByte(buf[1] & 0x07));
+	return result;
+}
+
+static OBJ primRTCReadTime(int argCount, OBJ *args) {
+	OBJ result = newObj(ListType, 4, zeroObj);
+	if (!result) return falseObj;
+	uint8_t buf[3] = {0};
+	startBM8563();
+	Wire1.beginTransmission(RTC8563_ADDR);
+	Wire1.write(0x02);
+	Wire1.endTransmission();
+	Wire1.requestFrom(RTC8563_ADDR, 3);
+	for (int i = 0; i < 3; i++) buf[i] = Wire1.available() ? Wire1.read() : 0;
+	FIELD(result, 0) = int2obj(3);
+	FIELD(result, 1) = int2obj(bcd2ToByte(buf[2] & 0x3F));
+	FIELD(result, 2) = int2obj(bcd2ToByte(buf[1] & 0x7F));
+	FIELD(result, 3) = int2obj(bcd2ToByte(buf[0] & 0x7F));
+	return result;
+}
+
+#endif // BM8563_RTC
+
 static void i2cReadBytes(int deviceID, int reg, int *buf, int bufSize) {
 	#if defined(ARDUINO_SAMD_CIRCUITPLAYGROUND_EXPRESS) || \
 		defined(ARDUINO_NRF52840_CIRCUITPLAY) || \
-		defined(ARDUINO_M5Stack_Core_ESP32) || \
+		defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_FIRE) || \
 		defined(ARDUINO_M5STACK_Core2) || \
-		defined(ARDUINO_M5Stick_C) || \
-		defined(M5Atom_Matrix)
+		defined(ARDUINO_M5Stick_C) || defined(ARDUINO_M5Stick_C2) || \
+		defined(M5Atom_Matrix) || defined(M5Atom_S3_TFT)
 
 		// Use Wire1, the internal i2c bus
 		Wire1.beginTransmission(deviceID);
@@ -2585,7 +3008,9 @@ OBJ primAcceleration(int argCount, OBJ *args) {
 	#elif defined(ARDUINO_SAMD_CIRCUITPLAYGROUND_EXPRESS) || defined(ARDUINO_NRF52840_CIRCUITPLAY)
 		deviceID = LIS3DH_ID;
 		reg = 0x29 | 0x80; // address + auto-increment flag
-	#elif defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_Core2) || defined(ARDUINO_M5Stick_C) || defined(M5Atom_Matrix) || defined(M5Atom_S3_TFT)
+	#elif defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_FIRE) || \
+		defined(ARDUINO_M5STACK_Core2) || defined(ARDUINO_M5Stick_C) || \
+		defined(ARDUINO_M5Stick_C2) || defined(M5Atom_Matrix) || defined(M5Atom_S3_TFT)
 		deviceID = MPU6886_ID;
 		reg = 0x3B;
 		#if defined(ARDUINO_M5STACK_Core2)
@@ -3130,7 +3555,9 @@ static int readDigitalMicrophone() {
 }
 
 #elif defined(DATABOT) || defined(DATABOT_V3) || \
-	defined(ARDUINO_M5STACK_Core2) || defined(ARDUINO_XIAO_ESP32S3)
+	defined(ARDUINO_M5STACK_Core2) || defined(ARDUINO_XIAO_ESP32S3) || \
+	defined(ARDUINO_M5Stick_C) || defined(ARDUINO_M5Stick_C2) || \
+	defined(M5_CARDPUTER) || defined(FUTURE_LITE)
 
 #define USE_DIGITAL_MICROPHONE 1
 
@@ -3159,6 +3586,21 @@ static int readDigitalMicrophone() {
 	#define I2S_MODE (I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM)
 #elif defined(ARDUINO_XIAO_ESP32S3)
 	#define I2S_WS 42
+	#define I2S_SD 41
+	#define I2S_SCK -1
+	#define I2S_MODE (I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM)
+#elif defined(ARDUINO_M5Stick_C) || defined(ARDUINO_M5Stick_C2)
+	#define I2S_WS 0
+	#define I2S_SD 34
+	#define I2S_SCK -1
+	#define I2S_MODE (I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM)
+#elif defined(M5_CARDPUTER)
+	#define I2S_WS 43
+	#define I2S_SD 46
+	#define I2S_SCK -1
+	#define I2S_MODE (I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM)
+#elif defined(FUTURE_LITE)
+	#define I2S_WS 39
 	#define I2S_SD 41
 	#define I2S_SCK -1
 	#define I2S_MODE (I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM)
@@ -3195,6 +3637,14 @@ void initI2SMicrophone() {
 			.bck_io_num = -1,
 			.ws_io_num = I2S_SCK,
 			.data_out_num = -1,
+			.data_in_num = I2S_SD
+		};
+	#elif defined(ARDUINO_M5Stick_C) || defined(ARDUINO_M5Stick_C2) || \
+		defined(M5_CARDPUTER) || defined(FUTURE_LITE)
+		const i2s_pin_config_t pin_config = {
+			.bck_io_num = I2S_PIN_NO_CHANGE,
+			.ws_io_num = I2S_WS,
+			.data_out_num = I2S_PIN_NO_CHANGE,
 			.data_in_num = I2S_SD
 		};
 	#else
@@ -3443,6 +3893,17 @@ static PrimEntry entries[] = {
 	{"spiSetup", primSPISetup},
 	{"readDHT", primReadDHT},
 	{"microphone", primMicrophone},
+
+	#if defined(COCOROBO)
+	{"Humidity", primHumidity},
+	#endif
+
+	#if defined(BM8563_RTC)
+	{"setDate", primRTCSetDate},
+	{"setTime", primRTCSetTime},
+	{"readDate", primRTCReadDate},
+	{"readTime", primRTCReadTime},
+	#endif
 
 	{"captureStart", captureStartPrim},
 	{"captureCount", primCaptureCount},

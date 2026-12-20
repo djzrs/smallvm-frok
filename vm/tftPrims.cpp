@@ -178,7 +178,7 @@ uint16_t bufferPixels[BUFFER_PIXELS_SIZE];
 			}
 		}
 
-	#elif defined(ARDUINO_M5Stack_Core_ESP32)
+	#elif defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_FIRE)
 		#define TFT_CS	14
 		#define TFT_DC	27
 		#define TFT_RST	33
@@ -328,12 +328,18 @@ uint16_t bufferPixels[BUFFER_PIXELS_SIZE];
 		void nezhaTFTOpen() { } // stub
 		void nezhaTFTClose() { } // stub
 
-	#elif defined(ARDUINO_M5Stick_Plus)
+	#elif !defined(ARDUINO_M5Stick_C2) && \
+		(defined(ARDUINO_M5Stick_Plus) || defined(ARDUINO_M5Stick_C))
 		#define TFT_CS		5
 		#define TFT_DC		23
 		#define TFT_RST		18
-		#define TFT_WIDTH	240
-		#define TFT_HEIGHT	135
+		#if defined(ARDUINO_M5Stick_C)
+			#define TFT_WIDTH	160
+			#define TFT_HEIGHT	80
+		#else
+			#define TFT_WIDTH	240
+			#define TFT_HEIGHT	135
+		#endif
 
 		int readAXP(int reg) {
 			Wire1.beginTransmission(0x34);
@@ -352,8 +358,13 @@ uint16_t bufferPixels[BUFFER_PIXELS_SIZE];
 
 		void tftInit() {
 			Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, 13, 15);
-			tft = new Arduino_ST7789(bus, TFT_RST, 1, true,
-					TFT_HEIGHT, TFT_WIDTH, 53, 40, 53, 40);
+			#if defined(ARDUINO_M5Stick_C)
+				tft = new Arduino_ST7735(bus, TFT_RST, 1, false,
+						TFT_HEIGHT, TFT_WIDTH, 24, 0, 24, 0);
+			#else
+				tft = new Arduino_ST7789(bus, TFT_RST, 1, true,
+						TFT_HEIGHT, TFT_WIDTH, 53, 40, 53, 40);
+			#endif
 			if (!tft->begin()) {
 				outputString("tftInit() failed!");
 			} else {
@@ -374,6 +385,33 @@ uint16_t bufferPixels[BUFFER_PIXELS_SIZE];
 			int brightness = 12; // useful range: 7-12 (12 is max)
 			n = readAXP(0x28);
 			writeAXP(0x28, (brightness << 4) | (n & 0x0f)); // set brightness
+		}
+
+	#elif defined(ARDUINO_M5Stick_C2)
+		#define TFT_CS 5
+		#define TFT_DC 14
+		#define TFT_RST 12
+		#define TFT_MOSI 15
+		#define TFT_SCLK 13
+		#define TFT_BL 27
+		#define TFT_WIDTH 240
+		#define TFT_HEIGHT 135
+
+		void tftInit() {
+			pinMode(TFT_BL, OUTPUT);
+			digitalWrite(TFT_BL, HIGH);
+			Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCLK, TFT_MOSI, -1);
+			tft = new Arduino_ST7789(bus, TFT_RST, 1, true,
+					TFT_HEIGHT, TFT_WIDTH, 53, 40, 53, 40);
+			if (!tft->begin()) {
+				outputString("tftInit() failed!");
+			} else {
+				backlightPin = TFT_BL;
+				tftWidth = TFT_WIDTH;
+				tftHeight = TFT_HEIGHT;
+				tftClear();
+				useTFT = true;
+			}
 		}
 
 	#elif defined(ARDUINO_M5STACK_Core2)
@@ -1181,6 +1219,60 @@ uint16_t bufferPixels[BUFFER_PIXELS_SIZE];
 			tft->fillScreen(BLACK);
 		}
 
+	#elif defined(M5_CARDPUTER)
+		#define TFT_CS 5
+		#define TFT_DC 34
+		#define TFT_RST 33
+		#define TFT_MOSI 35
+		#define TFT_SCLK 36
+		#define TFT_BL 38
+		#define TFT_WIDTH 240
+		#define TFT_HEIGHT 135
+
+		void tftInit() {
+			pinMode(TFT_BL, OUTPUT);
+			digitalWrite(TFT_BL, HIGH);
+			Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCLK, TFT_MOSI, -1);
+			tft = new Arduino_ST7789(bus, TFT_RST, 1, true,
+					TFT_HEIGHT, TFT_WIDTH, 53, 40, 53, 40);
+			if (!tft->begin()) {
+				outputString("tftInit() failed!");
+			} else {
+				backlightPin = TFT_BL;
+				tftWidth = TFT_WIDTH;
+				tftHeight = TFT_HEIGHT;
+				tftClear();
+				useTFT = true;
+			}
+		}
+
+	#elif defined(M5_DIN_METER)
+		#define TFT_CS 7
+		#define TFT_DC 4
+		#define TFT_RST 8
+		#define TFT_MOSI 5
+		#define TFT_SCLK 6
+		#define TFT_BL 9
+		#define TFT_WIDTH 135
+		#define TFT_HEIGHT 240
+
+		void tftInit() {
+			pinMode(TFT_BL, OUTPUT);
+			digitalWrite(TFT_BL, HIGH);
+			Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCLK, TFT_MOSI, -1);
+			tft = new Arduino_ST7789(bus, TFT_RST, 0, true,
+					TFT_WIDTH, TFT_HEIGHT, 52, 40, 52, 40);
+			if (!tft->begin()) {
+				outputString("tftInit() failed!");
+			} else {
+				backlightPin = TFT_BL;
+				tftWidth = TFT_WIDTH;
+				tftHeight = TFT_HEIGHT;
+				tftClear();
+				useTFT = true;
+			}
+		}
+
 	#elif defined(M5Stick_S3)
 		#define TFT_MOSI 39
 		#define TFT_SCLK 40
@@ -1267,6 +1359,41 @@ uint16_t bufferPixels[BUFFER_PIXELS_SIZE];
 				digitalWrite(TFT_BL, HIGH); // turn on backlight
 				tftWidth = 128;
 				tftHeight = 128;
+				tftClear();
+				useTFT = true;
+			}
+		}
+
+	#elif defined(XESGAME)
+		#define TFT_CS 5
+		#define TFT_DC 4
+		#define TFT_MOSI 23
+		#define TFT_SCLK 18
+		#define TFT_WIDTH 160
+		#define TFT_HEIGHT 128
+
+		void tftInit() {
+			Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCLK, TFT_MOSI, -1);
+			tft = new Arduino_ST7735(bus, GFX_NOT_DEFINED, 1, false, 128, 160);
+			if (!tft->begin()) {
+				outputString("tftInit() failed!");
+			} else {
+				tftWidth = TFT_WIDTH;
+				tftHeight = TFT_HEIGHT;
+				tftClear();
+				useTFT = true;
+			}
+		}
+
+	#elif defined(DF_K10)
+		void tftInit() {
+			Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCLK, TFT_MOSI, TFT_MISO);
+			tft = new Arduino_ILI9341(bus, TFT_RST, 0, false, TFT_WIDTH, TFT_HEIGHT);
+			if (!tft->begin()) {
+				outputString("tftInit() failed!");
+			} else {
+				tftWidth = TFT_WIDTH;
+				tftHeight = TFT_HEIGHT;
 				tftClear();
 				useTFT = true;
 			}
@@ -1468,16 +1595,21 @@ OBJ primSetBacklight(int argCount, OBJ *args) {
 		if (brightness < 0) brightness = 0;
 		if (brightness > 10) brightness = 10;
 		analogWrite(TFT_BL, brightness * 25);
-	#elif defined(ARDUINO_M5Stack_Core_ESP32)
+	#elif defined(ARDUINO_M5Stack_Core_ESP32) || defined(ARDUINO_M5STACK_FIRE)
 		pinMode(32, OUTPUT);
 		if (brightness < 0) brightness = 0;
 		if (brightness > 10) brightness = 10;
 		analogWrite(32, brightness * 25);
-	#elif defined(ARDUINO_M5Stick_Plus)
+	#elif !defined(ARDUINO_M5Stick_C2) && \
+		(defined(ARDUINO_M5Stick_Plus) || defined(ARDUINO_M5Stick_C))
 		brightness = (brightness <= 0) ? 0 : brightness + 7; // 8 is lowest setting that turns on backlight
 		if (brightness > 15) brightness = 15;
 		int n = readAXP(0x28);
 		writeAXP(0x28, (brightness << 4) | (n & 0x0f)); // set brightness (high 4 bits of reg 0x28)
+	#elif defined(ARDUINO_M5Stick_C2) || defined(M5_CARDPUTER) || defined(M5_DIN_METER)
+		if (brightness < 0) brightness = 0;
+		if (brightness > 10) brightness = 10;
+		if (backlightPin >= 0) analogWrite(backlightPin, brightness * 25);
 	#elif defined(ARDUINO_M5STACK_Core2)
 		if (brightness < 0) brightness = 0;
 		if (brightness > 10) brightness = 10;
