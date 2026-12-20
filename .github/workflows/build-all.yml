@@ -64,8 +64,25 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install platformio
 
+      - name: Prepare project config
+        env:
+          BOARD: ${{ matrix.env }}
+        run: python3 .github/scripts/prepare_build.py project "$BOARD"
+
+      - name: Install PlatformIO dependencies
+        env:
+          BOARD: ${{ matrix.env }}
+        run: pio pkg install -e "$BOARD"
+
+      - name: Prepare frameworks
+        env:
+          BOARD: ${{ matrix.env }}
+        run: python3 .github/scripts/prepare_build.py frameworks "$BOARD"
+
       - name: Build firmware (${{ matrix.env }})
-        run: pio run -e "${{ matrix.env }}"
+        env:
+          BOARD: ${{ matrix.env }}
+        run: pio run -e "$BOARD"
 
       - name: Upload firmware
         if: success()

@@ -52,6 +52,21 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install platformio
 
+      - name: Prepare project config
+        env:
+          BOARD: ${{ inputs.board }}
+        run: python3 .github/scripts/prepare_build.py project "$BOARD"
+
+      - name: Install PlatformIO dependencies
+        env:
+          BOARD: ${{ inputs.board }}
+        run: pio pkg install -e "$BOARD"
+
+      - name: Prepare frameworks
+        env:
+          BOARD: ${{ inputs.board }}
+        run: python3 .github/scripts/prepare_build.py frameworks "$BOARD"
+
       - name: Build firmware
         env:
           BOARD: ${{ inputs.board }}
