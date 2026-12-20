@@ -23,6 +23,7 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json
           import re
+          import sys
           from pathlib import Path
 
           text = Path("platformio.ini").read_text(encoding="utf-8", errors="replace")
@@ -30,7 +31,7 @@ jobs:
           envs = [e.strip() for e in envs if e.strip()]
           print("matrix=" + json.dumps({"include": [{"env": e} for e in envs]}))
           print(f"count={len(envs)}")
-          print(f"Found {len(envs)} PlatformIO environments: {', '.join(envs)}")
+          print(f"Found {len(envs)} PlatformIO environments: {', '.join(envs)}", file=sys.stderr)
           PY
 
       - name: Summary
