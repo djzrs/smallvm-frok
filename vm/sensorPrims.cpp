@@ -1561,15 +1561,16 @@ static int readTemperature() {
 	}
 
 	if (accelType == accel_QMI8658) {
-		// Read temperature
+		// Read temperature: TEMP_L (0x33) is the low byte, TEMP_H (0x34) the high byte.
 		Wire.beginTransmission(QMI8658_ADDR);
 		Wire.write(QMI8658_TEMP);
 		Wire.endTransmission();
 		Wire.requestFrom(QMI8658_ADDR, 2);
-		int temp = Wire.available() ? Wire.read() : 0;
-		temp <<= 8;
-		temp |= Wire.available() ? Wire.read() : 0;
-		return (temp >> 4) - 50; // convert to Celsius
+		int lo = Wire.available() ? Wire.read() : 0;
+		int hi = Wire.available() ? Wire.read() : 0;
+		int16_t raw = (int16_t) ((hi << 8) | lo);
+		// T = TEMP_H + (TEMP_L / 256), rounded to the nearest degree.
+		return (raw >= 0) ? ((raw + 128) / 256) : ((raw - 128) / 256);
 	} else if (accelType == accel_MSA300) {
 		return 0; // MSA300 does not support temperature reading
 	}
@@ -1593,6 +1594,97 @@ static void setAccelRange(int range) {
 		uint8_t odr = (range == 0) ? 0x00 : (range == 1) ? 0x01 : (range == 2) ? 0x02 : 0x03;
 		writeI2CReg(MSA300_I2C_ADDR, 0x10, odr); // set ODR
 	}
+}
+
+// Onboard magnetometer (mPython V2.0+): MMC5983MA or, from V2.2, MMC5603NJ.
+#define MPY_MAG_ADDR 48
+static int mpyMagChip = 0; // 0 = not detected, 1 = MMC5983MA, 2 = MMC5603NJ
+
+static bool mpyWriteMagRegs(uint8_t reg, const uint8_t *data, int count) {
+	if (!wireStarted) startWire();
+	if (!wireStarted) return false;
+	Wire.beginTransmission(MPY_MAG_ADDR);
+	Wire.write(reg);
+	for (int i = 0; i < count; i++) Wire.write(data[i]);
+	return Wire.endTransmission() == 0;
+}
+
+static bool mpyReadMagRegs(uint8_t reg, uint8_t *buf, int count) {
+	if (!wireStarted) startWire();
+	if (!wireStarted) return false;
+	Wire.beginTransmission(MPY_MAG_ADDR);
+	Wire.write(reg);
+	if (Wire.endTransmission() != 0) return false;
+	Wire.requestFrom(MPY_MAG_ADDR, count);
+	int n = 0;
+	while (n < count && Wire.available()) buf[n++] = Wire.read();
+	return n == count;
+}
+
+static bool mpyWaitMagDone(uint8_t statusReg, uint8_t mask, int maxMsec) {
+	uint8_t status = 0;
+	for (int i = 0; i < maxMsec; i++) {
+		if (!mpyReadMagRegs(statusReg, &status, 1)) return false;
+		if (status & mask) return true;
+		delay(1);
+	}
+	return false;
+}
+
+static void mpyInitMag() {
+	if (mpyMagChip) return;
+	if (readI2CReg(MPY_MAG_ADDR, 0x39) == 0x10) { // MMC5603NJ product ID
+		mpyMagChip = 2;
+		writeI2CReg(MPY_MAG_ADDR, 0x1C, 0x80); // soft reset
+		delay(100);
+		writeI2CReg(MPY_MAG_ADDR, 0x1A, 0xFF);
+		writeI2CReg(MPY_MAG_ADDR, 0x1B, 0xA1);
+		writeI2CReg(MPY_MAG_ADDR, 0x1C, 0x00);
+		writeI2CReg(MPY_MAG_ADDR, 0x1D, 0x90);
+		delay(100);
+	} else if (readI2CReg(MPY_MAG_ADDR, 0x2F) == 0x30) { // MMC5983MA product ID
+		mpyMagChip = 1;
+		const uint8_t config[3] = {0x20, 0xBD, 0x00};
+		mpyWriteMagRegs(0x09, config, 3);
+	}
+}
+
+static int mpyMagneticField() {
+	mpyInitMag();
+	if (mpyMagChip == 1) {
+		// MMC5983MA: take SET and RESET measurements to cancel bridge offset.
+		uint8_t setBuf[6], resetBuf[6];
+		writeI2CReg(MPY_MAG_ADDR, 0x09, 0x08); // SET
+		writeI2CReg(MPY_MAG_ADDR, 0x09, 0x01); // trigger measurement
+		if (!mpyWaitMagDone(0x08, 0x01, 20) || !mpyReadMagRegs(0x00, setBuf, 6)) return 0;
+		writeI2CReg(MPY_MAG_ADDR, 0x09, 0x10); // RESET
+		writeI2CReg(MPY_MAG_ADDR, 0x09, 0x01); // trigger measurement
+		if (!mpyWaitMagDone(0x08, 0x01, 20) || !mpyReadMagRegs(0x00, resetBuf, 6)) return 0;
+		int result = 0;
+		for (int i = 0; i < 3; i++) {
+			int idx = i * 2;
+			int setVal = ((int) setBuf[idx] << 8) | setBuf[idx + 1];
+			int resetVal = ((int) resetBuf[idx] << 8) | resetBuf[idx + 1];
+			result += abs(setVal - resetVal) / 8; // 0.25 mG per LSB after /2 SET-RESET
+		}
+		return result;
+	}
+	if (mpyMagChip == 2) {
+		// MMC5603NJ: trigger one measurement and read the 20-bit outputs.
+		writeI2CReg(MPY_MAG_ADDR, 0x1B, 0x08); // SET
+		writeI2CReg(MPY_MAG_ADDR, 0x1B, 0x01); // trigger measurement
+		if (!mpyWaitMagDone(0x18, 0x40, 50)) return 0;
+		uint8_t buf[9];
+		if (!mpyReadMagRegs(0x00, buf, 9)) return 0;
+		int32_t rawX = ((int32_t) buf[0] << 12) | ((int32_t) buf[1] << 4) | (buf[6] >> 4);
+		int32_t rawY = ((int32_t) buf[2] << 12) | ((int32_t) buf[3] << 4) | (buf[7] >> 4);
+		int32_t rawZ = ((int32_t) buf[4] << 12) | ((int32_t) buf[5] << 4) | (buf[8] >> 4);
+		int32_t dx = rawX - 524288;
+		int32_t dy = rawY - 524288;
+		int32_t dz = rawZ - 524288;
+		return (int) ((labs(dx) + labs(dy) + labs(dz)) / 16); // 0.0625 mG per LSB
+	}
+	return 0;
 }
 
 #elif defined(DATABOT)
@@ -2761,6 +2853,8 @@ OBJ primMagneticField(int argCount, OBJ *args) {
 
 	#if defined(DATABOT)
 		return int2obj(databotMageneticField());
+	#elif defined(ARDUINO_Labplus_mPython)
+		return int2obj(mpyMagneticField());
 	#elif defined(ARDUINO_BBC_MICROBIT) || defined(ARDUINO_CALLIOPE_MINI) || \
 			defined(ARDUINO_NRF52840_CLUE) || defined(ARDUINO_SINOBIT)
 		readMagMicrobitV1CalliopeClue(buf);
